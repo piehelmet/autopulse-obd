@@ -42,7 +42,7 @@ const itemBody = (item, pid) => {
 const itemHtml = (item, editing) => {
   const pid = getPid(item.pid);
   if (!pid) return '';
-  return `<div class="dash-item w${item.w || 3} h${item.h || 2}${editing ? ' editing' : ''}" data-id="${item.id}">
+  return `<div class="dash-item w${item.w || 3} h${item.h || 2}${editing ? ' editing' : ''}" data-id="${escapeHtml(item.id)}">
     <div class="di-head">
       <span class="di-title">${escapeHtml(pid.short || pid.name)}</span>
       <div class="di-actions"${editing ? ' style="opacity:1"' : ''}>
@@ -156,7 +156,7 @@ export const render = (view) => {
 
       <div class="dash-toolbar">
         <div class="segmented" id="dashPages">
-          ${s.dashboards.map((d) => `<button type="button" data-page="${d.id}" class="${d.id === dash.id ? 'active' : ''}">${escapeHtml(d.name)}</button>`).join('')}
+          ${s.dashboards.map((d) => `<button type="button" data-page="${escapeHtml(d.id)}" class="${d.id === dash.id ? 'active' : ''}">${escapeHtml(d.name)}</button>`).join('')}
         </div>
         <span class="grow"></span>
         <button class="btn btn-sm ${editing ? 'btn-primary' : ''}" id="dashEditBtn" type="button">${icon('edit')}<span>${editing ? 'Done' : 'Edit'}</span></button>

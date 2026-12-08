@@ -148,7 +148,7 @@ const tripCard = (t) => {
   const consText = cons === null || cons === undefined
     ? '—'
     : (getState().settings.units === 'imperial' ? (235.215 / cons).toFixed(1) : cons.toFixed(1));
-  return `<div class="trip-card" data-trip="${t.id}">
+  return `<div class="trip-card" data-trip="${escapeHtml(t.id)}">
     <div class="trip-icon">${icon('route')}</div>
     <div>
       <div class="trip-title">${escapeHtml(fmtDate(t.startedAt))}</div>

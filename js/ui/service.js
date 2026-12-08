@@ -46,7 +46,7 @@ export const render = (view) => {
                 ${f.danger ? '<span class="chip danger">Caution</span>' : ''}
               </div>
               <div class="sc-foot">
-                <span class="badge ${connection.mode === 'demo' ? 'info' : 'accent'}">${connection.mode === 'demo' ? 'Simulated' : 'Adapter'}</span>
+                <span class="badge ${connection.mode === 'demo' ? 'info' : 'warn'}">${connection.mode === 'demo' ? 'Simulated' : 'Demo only'}</span>
                 <button class="btn btn-sm" type="button" data-service="${f.id}">${icon('play')}<span>Run</span></button>
               </div>
             </div>`).join('')}
@@ -144,6 +144,10 @@ export const render = (view) => {
     });
 
     view.querySelector('#codingReadBtn')?.addEventListener('click', async () => {
+      if (connection.mode !== 'demo') {
+        toast('Demo only', { message: 'Reading manufacturer coding over a live adapter is not supported in this build. Connect the demo vehicle to preview it.', type: 'warn', timeout: 6000 });
+        return;
+      }
       const brand = CODING_BRANDS.find((b) => b.id === activeBrand);
       const btn = view.querySelector('#codingReadBtn');
       if (btn) btn.disabled = true;
@@ -160,9 +164,31 @@ export const render = (view) => {
 };
 
 const runService = async (fn, done) => {
+  if (connection.status !== 'connected') {
+    toast('Not connected', { message: 'Connect the demo vehicle or a real adapter first.', type: 'warn' });
+    return;
+  }
+
+  /* These catalogues are demonstrations. Never pretend a live vehicle ran a
+   * routine: the app has no OEM routine sequence, and recording a completion
+   * would be a false service history entry. */
+  if (connection.mode !== 'demo') {
+    modal({
+      title: `${fn.name} is not available on a live adapter`,
+      subtitle: fn.module,
+      narrow: true,
+      body: `<div class="callout warn">${icon('shield')}<div>
+        This build does not contain the manufacturer-specific sequence for <b>${escapeHtml(fn.name)}</b>, so the routine can only be simulated in demo mode.
+        No command was sent to your vehicle and nothing was recorded.
+      </div></div>`,
+      actions: [{ label: 'Close', kind: 'primary' }],
+    });
+    return;
+  }
+
   const ok = await confirmDialog({
     title: `Run ${fn.name}?`,
-    message: `${fn.desc} ${fn.danger ? 'This routine can affect safety systems — make sure the vehicle is safely supported and stationary.' : ''}`,
+    message: `${fn.desc} ${fn.danger ? 'This routine can affect safety systems — make sure the vehicle is safely supported and stationary.' : ''} This is a demo simulation; no vehicle is affected.`,
     okLabel: 'Run routine',
     danger: Boolean(fn.danger),
     iconName: fn.icon || 'wrench',

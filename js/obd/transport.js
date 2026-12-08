@@ -102,6 +102,16 @@ class BaseTransport {
     }
   }
 
+  /* Drop unsolicited or late data before a new request. A timed-out command
+   * can leave its reply in the queue; without this the next request would
+   * accept that stale reply as its own answer. */
+  clearPending() {
+    this.queue = [];
+    this.buffer = '';
+    clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+  }
+
   readResponse(timeout = 5000) {
     if (this.queue.length) return Promise.resolve(this.queue.shift());
     return new Promise((resolve, reject) => {

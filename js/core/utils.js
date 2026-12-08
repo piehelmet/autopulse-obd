@@ -126,17 +126,159 @@ export const toHex = (n, width = 2) => Number(n).toString(16).toUpperCase().padS
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/* Very small, safe arithmetic evaluator for custom PIDs.
-   Supports + - * / % ( ) and byte variables A B C D plus decimal numbers. */
+/* Very small arithmetic evaluator for custom PIDs.
+   Supports + - * / % ( ) and byte variables A B C D plus decimal numbers.
+   This is a real parser rather than `new Function`, so a strict CSP can be
+   used and formulas can be compiled once and cached across poll cycles. */
+const MAX_FORMULA_LENGTH = 120;
+const formulaCache = new Map();
+
+const tokenizeFormula = (src) => {
+  const tokens = [];
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (/[0-9.]/.test(ch)) {
+      let j = i;
+      while (j < src.length && /[0-9.]/.test(src[j])) j += 1;
+      const raw = src.slice(i, j);
+      if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) {
+        throw new Error('Formula contains an invalid number');
+      }
+      tokens.push({ type: 'num', value: Number(raw) });
+      i = j;
+    } else if (/[A-D]/.test(ch)) {
+      tokens.push({ type: 'var', name: ch });
+      i += 1;
+    } else if ('+-*/%()'.includes(ch)) {
+      tokens.push({ type: ch });
+      i += 1;
+    } else {
+      throw new Error('Formula contains unsupported characters');
+    }
+  }
+  return tokens;
+};
+
+const parseFormulaTokens = (tokens) => {
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const eat = (type) => {
+    if (peek()?.type !== type) return false;
+    pos += 1;
+    return true;
+  };
+
+  const parsePrimary = () => {
+    const token = peek();
+    if (!token) throw new Error('Formula is incomplete');
+
+    if (token.type === 'num') {
+      pos += 1;
+      return { type: 'num', value: token.value };
+    }
+    if (token.type === 'var') {
+      pos += 1;
+      return { type: 'var', name: token.name };
+    }
+    if (token.type === '(') {
+      pos += 1;
+      const node = parseAdditive();
+      if (!eat(')')) throw new Error('Formula has unbalanced parentheses');
+      return node;
+    }
+    if (token.type === '+' || token.type === '-') {
+      pos += 1;
+      return { type: 'unary', op: token.type, value: parsePrimary() };
+    }
+    throw new Error('Formula has an unexpected operator');
+  };
+
+  const parseMultiplicative = () => {
+    let left = parsePrimary();
+    while (peek()?.type === '*' || peek()?.type === '/' || peek()?.type === '%') {
+      const op = tokens[pos].type;
+      pos += 1;
+      left = { type: 'binary', op, left, right: parsePrimary() };
+    }
+    return left;
+  };
+
+  const parseAdditive = () => {
+    let left = parseMultiplicative();
+    while (peek()?.type === '+' || peek()?.type === '-') {
+      const op = tokens[pos].type;
+      pos += 1;
+      left = { type: 'binary', op, left, right: parseMultiplicative() };
+    }
+    return left;
+  };
+
+  const ast = parseAdditive();
+  if (pos !== tokens.length) throw new Error('Formula has trailing characters');
+  return ast;
+};
+
+const evalFormulaNode = (node, vars) => {
+  switch (node.type) {
+    case 'num':
+      return node.value;
+    case 'var':
+      return vars[node.name] ?? 0;
+    case 'unary':
+      return node.op === '-' ? -evalFormulaNode(node.value, vars) : evalFormulaNode(node.value, vars);
+    case 'binary': {
+      const a = evalFormulaNode(node.left, vars);
+      const b = evalFormulaNode(node.right, vars);
+      switch (node.op) {
+        case '+': return a + b;
+        case '-': return a - b;
+        case '*': return a * b;
+        case '/': return a / b;
+        case '%': return a % b;
+        default: throw new Error('Formula contains an unsupported operator');
+      }
+    }
+    default:
+      throw new Error('Formula could not be evaluated');
+  }
+};
+
+export const compileFormula = (expr) => {
+  const cleaned = String(expr ?? '').toUpperCase().replace(/\s+/g, '');
+  if (!cleaned) throw new Error('Formula is empty');
+  if (cleaned.length > MAX_FORMULA_LENGTH) throw new Error('Formula is too long');
+  if (!/^[0-9A-D+\-*/%().]+$/.test(cleaned)) {
+    throw new Error('Formula contains unsupported characters');
+  }
+
+  const cached = formulaCache.get(cleaned);
+  if (cached) return cached;
+
+  const ast = parseFormulaTokens(tokenizeFormula(cleaned));
+  if (formulaCache.size >= 200) formulaCache.clear();
+  formulaCache.set(cleaned, ast);
+  return ast;
+};
+
+export const isValidFormula = (expr) => {
+  try {
+    compileFormula(expr);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export const evalFormula = (expr, bytes = []) => {
-  if (!expr) return NaN;
-  const vars = { A: bytes[0] || 0, B: bytes[1] || 0, C: bytes[2] || 0, D: bytes[3] || 0 };
-  const cleaned = String(expr).toUpperCase().replace(/\s+/g, '');
-  if (!/^[0-9A-D+\-*/%().]+$/.test(cleaned)) throw new Error('Formula contains unsupported characters');
-  const replaced = cleaned.replace(/[A-D]/g, (m) => String(vars[m]));
-  // eslint-disable-next-line no-new-func
-  const fn = new Function(`"use strict";return (${replaced});`);
-  const out = fn();
+  const ast = compileFormula(expr);
+  const vars = {
+    A: Number(bytes[0]) || 0,
+    B: Number(bytes[1]) || 0,
+    C: Number(bytes[2]) || 0,
+    D: Number(bytes[3]) || 0,
+  };
+  const out = evalFormulaNode(ast, vars);
   if (!Number.isFinite(out)) throw new Error('Formula did not produce a number');
   return out;
 };

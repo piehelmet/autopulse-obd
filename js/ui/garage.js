@@ -69,10 +69,10 @@ export const render = (view) => {
             </div>
             ${v.notes ? `<p class="small muted" style="margin-top:10px">${escapeHtml(v.notes)}</p>` : ''}
             <div class="row" style="margin-top:12px;gap:6px;flex-wrap:wrap">
-              <button class="btn btn-sm btn-primary" type="button" data-details="${v.id}">${icon('info')}<span>Specs &amp; history</span></button>
-              ${isActive ? '<span class="chip ok">Selected for connection</span>' : `<button class="btn btn-sm" type="button" data-select="${v.id}">${icon('check')}<span>Select</span></button>`}
-              <button class="btn btn-sm" type="button" data-edit="${v.id}">${icon('edit')}<span>Edit</span></button>
-              <button class="btn btn-sm btn-ghost" type="button" data-delete="${v.id}" ${s.vehicles.length <= 1 ? 'disabled' : ''}>${icon('trash')}</button>
+              <button class="btn btn-sm btn-primary" type="button" data-details="${escapeHtml(v.id)}">${icon('info')}<span>Specs &amp; history</span></button>
+              ${isActive ? '<span class="chip ok">Selected for connection</span>' : `<button class="btn btn-sm" type="button" data-select="${escapeHtml(v.id)}">${icon('check')}<span>Select</span></button>`}
+              <button class="btn btn-sm" type="button" data-edit="${escapeHtml(v.id)}">${icon('edit')}<span>Edit</span></button>
+              <button class="btn btn-sm btn-ghost" type="button" data-delete="${escapeHtml(v.id)}" ${s.vehicles.length <= 1 ? 'disabled' : ''}>${icon('trash')}</button>
             </div>
           </div>`;
         }).join('')}

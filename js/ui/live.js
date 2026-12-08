@@ -2,14 +2,15 @@
 
 import { getState, setState, toggleFavorite, activeVehicle } from '../core/store.js';
 import { PIDS, PIDS_BY_KEY, PID_CATEGORIES, CORE_KEYS } from '../data/pids.js';
-import { allCustomPids, customToPid } from '../data/custom.js';
+import { allCustomPids } from '../data/custom.js';
 import { displayPid } from '../core/display.js';
 import { lastN } from '../core/history.js';
 import { icon } from '../core/icons.js';
 import { pageHead, modal, toast, confirmDialog, emptyState, field } from './components.js';
 import { drawSparkline, palette } from './charts.js';
 import { connection } from '../obd/connection.js';
-import { escapeHtml, uid, evalFormula } from '../core/utils.js';
+import { escapeHtml, uid, isValidFormula } from '../core/utils.js';
+import { sanitizeCustomPid } from '../core/validation.js';
 
 export const render = (view) => {
   let search = '';
@@ -82,7 +83,7 @@ export const render = (view) => {
       return;
     }
     listEl.innerHTML = rows.map((p) => `
-      <div class="sensor-row" data-key="${p.key}">
+      <div class="sensor-row" data-key="${escapeHtml(p.key)}">
         <div>
           <div class="s-name" data-detail title="Sensor details">${escapeHtml(p.name)}</div>
           <div class="tiny muted">${p.custom ? 'Custom PID' : `Mode ${p.mode} · PID ${p.pid}`}</div>
@@ -279,17 +280,21 @@ const openCustomPid = (done) => {
             toast('Invalid PID', { message: mode === '22' ? 'Enter 4 hex digits.' : 'Enter 2 hex digits.', type: 'err' });
             return false;
           }
-          try {
-            evalFormula(formula, [1, 2, 3, 4]);
-          } catch (err) {
-            toast('Invalid formula', { message: err.message, type: 'err' });
+          if (!isValidFormula(formula)) {
+            toast('Invalid formula', { message: 'Use A–D, numbers and the operators + - * / % ( ).', type: 'err' });
             return false;
           }
-          const id = uid('cp');
-          setState((st) => {
-            st.customPids.push({ id, name, mode, pid, formula, unit, bytes, min, max, decimals });
+          const clean = sanitizeCustomPid({
+            id: uid('cp'), name, mode, pid, formula, unit, bytes, min, max, decimals,
           });
-          toast('Custom PID added', { message: name, type: 'ok' });
+          if (!clean) {
+            toast('Invalid custom PID', { message: 'Check the name, PID and formula values.', type: 'err' });
+            return false;
+          }
+          setState((st) => {
+            st.customPids.push(clean);
+          });
+          toast('Custom PID added', { message: clean.name, type: 'ok' });
           done();
         },
       },

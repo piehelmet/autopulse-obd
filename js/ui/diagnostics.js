@@ -425,6 +425,9 @@ const readinessPanel = (readiness, monitors) => {
   }
   const cont = monitors.filter((m) => m.type === 'continuous');
   const nonCont = monitors.filter((m) => m.type !== 'continuous');
+  const ignition = readiness?.ignition === 'compression'
+    ? 'Compression ignition (diesel)'
+    : readiness?.ignition === 'spark' ? 'Spark ignition (petrol)' : '';
   const group = (title, list) => `
     <div class="settings-group">
       <h3>${title}</h3>
@@ -439,6 +442,7 @@ const readinessPanel = (readiness, monitors) => {
     <div class="callout ${readiness?.mil ? 'danger' : ''}" style="margin-bottom:14px">${icon('shield')}<div>
       MIL is <b>${readiness?.mil ? 'on' : 'off'}</b>. ${monitors.filter((m) => m.complete).length} of ${monitors.length} supported monitors are complete.
       ${readiness?.mil ? ' A stored fault is keeping the MIL on.' : ' An emissions test usually requires all monitors to be complete.'}
+      ${ignition ? `<br><span class="small muted">Engine type reported by the ECU: ${ignition}. The monitor list follows the matching J1979 engine-specific layout.</span>` : ''}
     </div></div>
     ${group('Continuous monitors', cont)}
     ${group('Non-continuous monitors', nonCont)}`;

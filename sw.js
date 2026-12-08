@@ -1,6 +1,6 @@
 /* AutoPulse OBD2 — offline service worker */
 
-const CACHE = 'autopulse-obd-v1.6.0';
+const CACHE = 'autopulse-obd-v1.6.1';
 const ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const ASSETS = [
   './js/core/utils.js',
   './js/core/icons.js',
   './js/core/store.js',
+  './js/core/validation.js',
   './js/core/display.js',
   './js/core/history.js',
   './js/core/trips.js',
@@ -26,6 +27,7 @@ const ASSETS = [
   './js/data/vehicles.js',
   './js/data/custom.js',
   './js/obd/simulator.js',
+  './js/obd/native-ble.js',
   './js/obd/transport.js',
   './js/obd/enhanced.js',
   './js/obd/connection.js',

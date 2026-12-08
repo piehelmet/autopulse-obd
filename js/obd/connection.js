@@ -5,7 +5,7 @@ import { SerialTransport, BleTransport } from './transport.js';
 import { PIDS, PIDS_BY_KEY, CORE_KEYS } from '../data/pids.js';
 import { parseHex, sleep, clamp } from '../core/utils.js';
 import { demoBytesFor } from '../data/custom.js';
-import { resolveModulePreset, scanElmModules } from './enhanced.js';
+import { resolveModulePreset, scanElmModules, reassembleFrames } from './enhanced.js';
 
 const cleanResponse = (raw = '') =>
   String(raw)
@@ -13,6 +13,19 @@ const cleanResponse = (raw = '') =>
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
+    .join('\n');
+
+/* Adapter chatter lines. Letters in words such as SEARCHING are valid hex
+ * digits, so feeding a status line to parseHex() would fabricate payload
+ * bytes — and may hide the real answer that follows it. */
+const ADAPTER_STATUS_LINE = /^(NO DATA|UNABLE|STOPPED|ERROR|SEARCHING|BUS INIT|CAN ERROR|BUFFER FULL|WAITING|\?)/i;
+
+const isStatusLine = (line) => ADAPTER_STATUS_LINE.test(String(line).trim());
+
+const payloadText = (text) =>
+  cleanResponse(text)
+    .split('\n')
+    .filter((line) => line && !isStatusLine(line))
     .join('\n');
 
 /* ELM327 protocol numbers used by ATSP. The settings screen stores the
@@ -28,7 +41,182 @@ const PROTOCOL_CODES = {
 };
 const protocolCommand = (pref) => `ATSP${PROTOCOL_CODES[pref] || '0'}`;
 
-class Elm327 {
+/* SAE J1979 Mode 03/07/0A response decoding.
+ *
+ * A real adapter can answer with one line per ECU, with several ISO-TP frames
+ * for a long list, or with both. Blindly concatenating every hex byte from
+ * every line splices the tail of one ECU's reply onto the next and invents DTCs
+ * that do not exist. Group the lines into individual responses first, then
+ * reassemble each group's ISO-TP frames. This keeps per-ECU replies separate
+ * while still decoding a multi-frame code list. */
+const DTC_SYSTEMS = ['P', 'C', 'B', 'U'];
+const DTC_STATUS = { '03': 'stored', '07': 'pending', '0a': 'permanent' };
+const DTC_PREFIX = { '03': 0x43, '07': 0x47, '0a': 0x4a };
+
+const dtcFromPair = (b1, b2) => {
+  const system = DTC_SYSTEMS[(b1 >> 6) & 0x03] || 'P';
+  const number = ((b1 & 0x3f) << 8) | b2;
+  return `${system}${number.toString(16).toUpperCase().padStart(4, '0')}`;
+};
+
+const hexToBytes = (hex) => {
+  const out = [];
+  for (let i = 0; i + 1 < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
+  return out;
+};
+
+const lineBytes = (text) => {
+  const hex = String(text).replace(/[^0-9A-Fa-f]/g, '');
+  if (hex.length < 2 || hex.length % 2 !== 0) return [];
+  return hexToBytes(hex);
+};
+
+/* Split adapter output into per-response frame groups.
+ *   - The 0:/1: prefixes ELM327 uses for long formatted replies restart at 0
+ *     for each ECU, so a non-increasing index starts a new response.
+ *   - Plain lines are complete replies unless they carry ISO-TP PCI bytes,
+ *     in which case consecutive (0x2x) frames continue the previous one. */
+const groupDtcFrames = (lines) => {
+  const groups = [];
+  let current = null;
+  let prefixed = false;
+  let lastIndex = -1;
+
+  for (const line of lines) {
+    const match = line.match(/^([0-9A-F]):(.*)$/i);
+    const bytes = lineBytes(match ? match[2] : line);
+    if (!bytes.length) continue;
+
+    if (match) {
+      const index = parseInt(match[1], 16);
+      if (!current || !prefixed || index <= lastIndex) {
+        current = [];
+        groups.push(current);
+        prefixed = true;
+      }
+      current.push({ bytes });
+      lastIndex = index;
+      continue;
+    }
+
+    const type = bytes[0] >> 4;
+    if (!current || prefixed || type !== 0x2) {
+      current = [];
+      groups.push(current);
+      prefixed = false;
+    }
+    current.push({ bytes });
+  }
+
+  return groups;
+};
+
+const parseDtcPayload = (data, status) => {
+  const out = [];
+  if (!data?.length) return out;
+  // Some protocols prefix the list with a DTC count byte; CAN/ISO-TP length
+  // already delimits it, so only strip the byte when it matches the pair count.
+  if (data.length % 2 === 1 && data[0] === (data.length - 1) / 2) data = data.slice(1);
+  for (let i = 0; i + 1 < data.length; i += 2) {
+    const b1 = data[i];
+    const b2 = data[i + 1];
+    if (b1 === 0 && b2 === 0) break;
+    out.push({ code: dtcFromPair(b1, b2), status });
+  }
+  return out;
+};
+
+export const parseDtcText = (text, mode) => {
+  const key = String(mode || '03').toLowerCase();
+  const prefix = DTC_PREFIX[key] ?? 0x43;
+  const status = DTC_STATUS[key] || 'stored';
+  const lines = payloadText(text).split('\n').filter(Boolean);
+  const responses = [];
+
+  for (const frames of groupDtcFrames(lines)) {
+    const data = reassembleFrames(frames);
+    const idx = data.indexOf(prefix);
+    if (idx < 0) continue;
+    responses.push(data.slice(idx + 1));
+  }
+
+  // Adapters that answer with a raw NRC or a non-J1979 service byte leave
+  // nothing to decode; report no codes instead of manufacturing one.
+  if (!responses.length) return [];
+
+  const multi = responses.length > 1;
+  return responses.flatMap((data, index) => {
+    let payload = data;
+    // Trim trailing 00 00 padding, but keep a real DTC such as P0100 (01 00).
+    while (payload.length >= 2 && payload[payload.length - 1] === 0 && payload[payload.length - 2] === 0) {
+      payload = payload.slice(0, -2);
+    }
+    return parseDtcPayload(payload, status).map((dtc) => ({
+      ...dtc,
+      ecu: multi ? `ECU ${index + 1}` : 'ECM',
+      freezeFrame: false,
+    }));
+  });
+};
+
+/* Readiness / monitor status for SAE J1979 PID 01.
+ *   A7 = MIL, A6-A0 = confirmed DTC count
+ *   B2-B0 = common test availability, B3 = engine type, B6-B4 = completeness
+ *   C = engine-type-specific availability, D = engine-type-specific completeness
+ * Availability bits are 1 = supported; completeness bits are 0 = complete. */
+const READINESS_COMMON = [
+  { key: 'misfire', name: 'Misfire monitor', type: 'continuous', availByte: 'b', avail: 0x01, completeByte: 'b', complete: 0x10 },
+  { key: 'fuelSystem', name: 'Fuel system monitor', type: 'continuous', availByte: 'b', avail: 0x02, completeByte: 'b', complete: 0x20 },
+  { key: 'components', name: 'Comprehensive components', type: 'continuous', availByte: 'b', avail: 0x04, completeByte: 'b', complete: 0x40 },
+];
+
+/* Bytes C and D are engine-type specific. Availability in C, completeness in D. */
+const READINESS_SPARK = [
+  { key: 'catalyst', name: 'Catalyst monitor', type: 'non-continuous', availByte: 'c', avail: 0x01, completeByte: 'd', complete: 0x01 },
+  { key: 'heatedCatalyst', name: 'Heated catalyst monitor', type: 'non-continuous', availByte: 'c', avail: 0x02, completeByte: 'd', complete: 0x02 },
+  { key: 'evap', name: 'EVAP system monitor', type: 'non-continuous', availByte: 'c', avail: 0x04, completeByte: 'd', complete: 0x04 },
+  { key: 'secondaryAir', name: 'Secondary air system monitor', type: 'non-continuous', availByte: 'c', avail: 0x08, completeByte: 'd', complete: 0x08 },
+  { key: 'gpf', name: 'Gasoline particulate filter monitor', type: 'non-continuous', availByte: 'c', avail: 0x10, completeByte: 'd', complete: 0x10 },
+  { key: 'o2Sensor', name: 'O2 sensor monitor', type: 'non-continuous', availByte: 'c', avail: 0x20, completeByte: 'd', complete: 0x20 },
+  { key: 'o2Heater', name: 'O2 sensor heater monitor', type: 'non-continuous', availByte: 'c', avail: 0x40, completeByte: 'd', complete: 0x40 },
+  { key: 'egr', name: 'EGR / VVT system monitor', type: 'non-continuous', availByte: 'c', avail: 0x80, completeByte: 'd', complete: 0x80 },
+];
+
+const READINESS_COMPRESSION = [
+  { key: 'nmhcCatalyst', name: 'NMHC catalyst monitor', type: 'non-continuous', availByte: 'c', avail: 0x01, completeByte: 'd', complete: 0x01 },
+  { key: 'noxScr', name: 'NOx / SCR monitor', type: 'non-continuous', availByte: 'c', avail: 0x02, completeByte: 'd', complete: 0x02 },
+  { key: 'boostPressure', name: 'Boost pressure monitor', type: 'non-continuous', availByte: 'c', avail: 0x08, completeByte: 'd', complete: 0x08 },
+  { key: 'exhaustGasSensor', name: 'Exhaust gas sensor monitor', type: 'non-continuous', availByte: 'c', avail: 0x20, completeByte: 'd', complete: 0x20 },
+  { key: 'pmFilter', name: 'Particulate matter filter monitor', type: 'non-continuous', availByte: 'c', avail: 0x40, completeByte: 'd', complete: 0x40 },
+  { key: 'egr', name: 'EGR / VVT system monitor', type: 'non-continuous', availByte: 'c', avail: 0x80, completeByte: 'd', complete: 0x80 },
+];
+
+export const decodeReadiness = (data) => {
+  if (!Array.isArray(data) || data.length < 4) return null;
+  const [a, b, c, d] = data;
+  const compression = Boolean(b & 0x08); // B3: 0 = spark, 1 = compression
+  const specific = compression ? READINESS_COMPRESSION : READINESS_SPARK;
+  const monitors = [...READINESS_COMMON, ...specific];
+  const byteValue = { b, c, d };
+
+  return {
+    mil: Boolean(a & 0x80),
+    dtcCount: a & 0x7f,
+    ignition: compression ? 'compression' : 'spark',
+    monitors: monitors
+      .filter((m) => byteValue[m.availByte] & m.avail)
+      .map((m) => ({
+        key: m.key,
+        name: m.name,
+        type: m.type,
+        supports: true,
+        // J1979 completeness bits are inverted: 0 means the test completed.
+        complete: !(byteValue[m.completeByte] & m.complete),
+      })),
+  };
+};
+
+export class Elm327 {
   constructor(transport, log) {
     this.transport = transport;
     this.log = log || (() => {});
@@ -36,10 +224,21 @@ class Elm327 {
     this.protocol = 'Auto';
     this.firmware = 'Unknown';
     this.protocolPref = 'auto';
+    /* Every request is serialized so polling, DTC scans and terminal commands
+     * cannot interleave bytes on a half-duplex serial/BLE link. */
+    this.lock = Promise.resolve();
   }
 
-  async command(cmd, timeout = 5000) {
+  command(cmd, timeout = 5000) {
+    const run = () => this.send(cmd, timeout);
+    const result = this.lock.then(run, run);
+    this.lock = result.then(() => {}, () => {});
+    return result;
+  }
+
+  async send(cmd, timeout = 5000) {
     this.log('tx', cmd);
+    this.transport.clearPending?.();
     await this.transport.write(`${cmd}\r`);
     const raw = await this.transport.readResponse(timeout);
     const text = cleanResponse(raw);
@@ -109,7 +308,9 @@ class Elm327 {
   async readPid(pid) {
     const res = await this.command(`${pid.mode}${pid.pid}`, 2500);
     if (/NO DATA|UNABLE|ERROR|STOPPED|\?/i.test(res)) throw new Error('PID not supported');
-    const bytes = parseHex(res);
+    const payload = payloadText(res);
+    if (!payload) throw new Error('PID not supported');
+    const bytes = parseHex(payload);
     const isMode22 = pid.mode === '22';
     const header = pid.mode === '01' ? 0x41 : isMode22 ? 0x62 : 0x61;
     const idx = bytes.indexOf(header);
@@ -130,73 +331,24 @@ class Elm327 {
   }
 
   async readMode01Pid(pidByte) {
-    const res = await this.command(`01${pidByte}`, 4000);
-    const bytes = parseHex(res);
-    const idx = bytes.indexOf(0x41);
-    if (idx < 0) return null;
-    return bytes.slice(idx + 2);
+    const wanted = parseInt(pidByte, 16);
+    const bytes = parseHex(payloadText(await this.command(`01${pidByte}`, 4000)));
+    // Match the response service byte and the echoed PID. Searching only for
+    // 0x41 could accept a coincidental header byte or the wrong ECU answer.
+    for (let i = 0; i + 1 < bytes.length; i += 1) {
+      if (bytes[i] === 0x41 && bytes[i + 1] === wanted) return bytes.slice(i + 2);
+    }
+    return null;
   }
 
-  async readDtcs(mode = '03', prefix = 0x43) {
+  async readDtcs(mode = '03') {
     const res = await this.command(mode, 5000);
     if (/NO DATA|UNABLE|ERROR|\?/i.test(res)) return [];
-    const bytes = parseHex(res);
-    const idx = bytes.indexOf(prefix);
-    if (idx < 0) return [];
-    let data = bytes.slice(idx + 1);
-    // Remove trailing 00 00 padding pairs without damaging a real DTC that ends in 00.
-    while (data.length >= 2 && data[data.length - 1] === 0 && data[data.length - 2] === 0) {
-      data = data.slice(0, -2);
-    }
-    // SAE J1979 prefixes the list with a DTC count byte (43/47/4A NN ...).
-    // With the count the payload is odd-length and NN equals the number of pairs;
-    // without it the payload is an even-length list of pairs. Matching both makes
-    // this safe for adapters that omit the count and for codes that end in 00.
-    if (data.length % 2 === 1 && data[0] === (data.length - 1) / 2) {
-      data = data.slice(1);
-    }
-    const out = [];
-    for (let i = 0; i + 1 < data.length; i += 2) {
-      const b1 = data[i];
-      const b2 = data[i + 1];
-      if (b1 === 0 && b2 === 0) break;
-      const system = ['P', 'C', 'B', 'U'][b1 >> 6] || 'P';
-      const num = ((b1 & 0x3f) << 8) | b2;
-      const code = `${system}${num.toString(16).toUpperCase().padStart(4, '0')}`;
-      out.push({
-        code,
-        status: mode === '03' ? 'stored' : mode === '07' ? 'pending' : 'permanent',
-        ecu: 'ECU',
-        freezeFrame: false,
-      });
-    }
-    return out;
+    return parseDtcText(res, mode);
   }
 
   async readReadiness() {
-    const data = await this.readMode01Pid('01');
-    if (!data || data.length < 4) return null;
-    const [a, b, c, d] = data;
-    const monitors = [
-      { key: 'misfire', name: 'Misfire monitor', type: 'continuous', sup: b & 1, inc: c & 1 },
-      { key: 'fuelSystem', name: 'Fuel system monitor', type: 'continuous', sup: b & 2, inc: c & 2 },
-      { key: 'components', name: 'Comprehensive components', type: 'continuous', sup: b & 4, inc: c & 4 },
-      { key: 'catalyst', name: 'Catalyst monitor', type: 'non-continuous', sup: b & 8, inc: c & 8 },
-      { key: 'heatedCatalyst', name: 'Heated catalyst monitor', type: 'non-continuous', sup: b & 16, inc: c & 16 },
-      { key: 'evap', name: 'EVAP system monitor', type: 'non-continuous', sup: b & 32, inc: c & 32 },
-      { key: 'secondaryAir', name: 'Secondary air system', type: 'non-continuous', sup: b & 64, inc: c & 64 },
-      { key: 'acRefrigerant', name: 'A/C refrigerant monitor', type: 'non-continuous', sup: b & 128, inc: c & 128 },
-      { key: 'o2Sensor', name: 'O2 sensor monitor', type: 'non-continuous', sup: d & 1, inc: d & 8 },
-      { key: 'o2Heater', name: 'O2 sensor heater monitor', type: 'non-continuous', sup: d & 2, inc: d & 16 },
-      { key: 'egr', name: 'EGR / VVT system monitor', type: 'non-continuous', sup: d & 4, inc: d & 32 },
-    ];
-    return {
-      mil: Boolean(a & 0x80),
-      dtcCount: a & 0x7f,
-      monitors: monitors.filter((m) => m.sup).map((m) => ({
-        key: m.key, name: m.name, type: m.type, supports: true, complete: !m.inc,
-      })),
-    };
+    return decodeReadiness(await this.readMode01Pid('01'));
   }
 
   async readFreezeFrame() {
@@ -207,9 +359,9 @@ class Elm327 {
       if (!pid) continue;
       try {
         const res = await this.command(`02${id}00`, 3500);
-        const bytes = parseHex(res);
+        const bytes = parseHex(payloadText(res));
         const idx = bytes.indexOf(0x42);
-        if (idx < 0) continue;
+        if (idx < 0 || bytes[idx + 1] !== parseInt(id, 16)) continue;
         const data = bytes.slice(idx + 3, idx + 3 + pid.bytes);
         if (data.length === pid.bytes) out[pid.key] = pid.decode(data);
       } catch { /* skip unsupported frame PID */ }
@@ -246,6 +398,13 @@ export class ObdConnection {
     this.reconnecting = false;
     this.reconnectTimer = null;
     this.userDisconnect = false;
+    /* One-off exchanges (DTC scan, module scan, terminal) are queued so they
+     * never run at the same time as each other or as live polling. */
+    this.sessionLock = Promise.resolve();
+    /* Connection attempts are queued too: boot-time auto-reconnect and a user
+     * tap would otherwise open the same serial port twice, and the second
+     * attempt closes the first one's read stream. */
+    this.connectLock = Promise.resolve();
     /* PIDs the ECU rejected. Retrying them every tick makes a slow clone
      * adapter look frozen, so skip them for a cooldown instead. */
     this.unsupported = new Map();
@@ -319,6 +478,25 @@ export class ObdConnection {
     }
   }
 
+  /* Run a one-off adapter exchange without the live poller interleaving
+   * requests. Sessions are chained so a terminal command cannot slip into the
+   * middle of a module scan that has changed the adapter's headers. */
+  exclusive(task) {
+    const run = async () => {
+      this.pausePolling();
+      try {
+        await this.waitIdle();
+        return await task();
+      } finally {
+        this.resumePolling();
+        if (this.status === 'connected') this.scheduleTick();
+      }
+    };
+    const result = this.sessionLock.then(run, run);
+    this.sessionLock = result.then(() => {}, () => {});
+    return result;
+  }
+
   setExtraPids(list = []) {
     this.extraPids = new Map(list.map((p) => [p.key, p]));
   }
@@ -330,12 +508,25 @@ export class ObdConnection {
     this.unsupported.clear();
   }
 
-  async connectDemo(vehicle) {
-    this.userDisconnect = false;
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = null;
-    this.reconnecting = false;
-    await this.disconnect({ user: false });
+  /* Serially run one connection attempt after any in-flight one. Each attempt
+   * starts from a clean teardown so a half-open port or stale transport from
+   * the previous attempt cannot answer the new handshake. */
+  runConnect(task) {
+    const run = async () => {
+      this.userDisconnect = false;
+      await this.disconnect({ user: false });
+      return task();
+    };
+    const result = this.connectLock.then(run, run);
+    this.connectLock = result.then(() => {}, () => {});
+    return result;
+  }
+
+  connectDemo(vehicle) {
+    return this.runConnect(() => this.openDemo(vehicle));
+  }
+
+  async openDemo(vehicle) {
     this.mode = 'demo';
     this.vehicle = vehicle;
     this.setStatus('connecting');
@@ -353,12 +544,11 @@ export class ObdConnection {
     this.scheduleTick();
   }
 
-  async connectSerial({ baudRate = 38400, auto = false, protocol = this.protocolPref } = {}) {
-    this.userDisconnect = false;
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = null;
-    this.reconnecting = false;
-    await this.disconnect({ user: false });
+  connectSerial({ baudRate = 38400, auto = false, protocol = this.protocolPref } = {}) {
+    return this.runConnect(() => this.openSerial({ baudRate, auto, protocol }));
+  }
+
+  async openSerial({ baudRate = 38400, auto = false, protocol = this.protocolPref } = {}) {
     this.mode = 'serial';
     this.protocolPref = protocol || 'auto';
     this.setStatus('connecting');
@@ -414,12 +604,11 @@ export class ObdConnection {
     throw lastErr || new Error('Serial connection failed');
   }
 
-  async connectBluetooth({ deviceId = '', auto = false, protocol = this.protocolPref } = {}) {
-    this.userDisconnect = false;
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = null;
-    this.reconnecting = false;
-    await this.disconnect({ user: false });
+  connectBluetooth({ deviceId = '', auto = false, protocol = this.protocolPref } = {}) {
+    return this.runConnect(() => this.openBluetooth({ deviceId, auto, protocol }));
+  }
+
+  async openBluetooth({ deviceId = '', auto = false, protocol = this.protocolPref } = {}) {
     this.mode = 'bluetooth';
     this.protocolPref = protocol || 'auto';
     this.setStatus('connecting');
@@ -607,7 +796,8 @@ export class ObdConnection {
       return res;
     }
     if (!this.elm) throw new Error('Not connected to an adapter');
-    return this.elm.command(cmd, 6000);
+    const elm = this.elm;
+    return this.exclusive(() => elm.command(cmd, 6000));
   }
 
   async scanDtcs() {
@@ -615,35 +805,44 @@ export class ObdConnection {
       await sleep(1100);
       const dtcs = this.sim.getDtcs();
       const readiness = this.sim.getReadiness();
+      const storedCount = dtcs.filter((d) => d.status === 'stored').length;
       this.lastDtcs = dtcs;
       return {
         dtcs,
         freezeFrame: this.sim.getFreezeFrame(),
-        readiness: { mil: dtcs.some((d) => d.status === 'stored'), dtcCount: dtcs.length, monitors: readiness },
+        readiness: {
+          mil: storedCount > 0,
+          dtcCount: storedCount,
+          ignition: 'spark',
+          monitors: readiness,
+        },
         mode06: this.sim.getMode06(),
         scannedAt: Date.now(),
       };
     }
     if (!this.elm) throw new Error('Not connected');
-    const stored = await this.elm.readDtcs('03', 0x43);
-    const pending = await this.elm.readDtcs('07', 0x47);
-    const permanent = await this.elm.readDtcs('0a', 0x4a);
-    const readiness = await this.elm.readReadiness();
-    const freezeFrame = stored.length ? await this.elm.readFreezeFrame() : {};
-    if (stored.length) stored[0].freezeFrame = true;
-    const dtcs = [
-      ...stored,
-      ...pending.map((d) => ({ ...d, status: 'pending' })),
-      ...permanent.map((d) => ({ ...d, status: 'permanent' })),
-    ];
-    this.lastDtcs = dtcs;
-    return {
-      dtcs,
-      freezeFrame,
-      readiness: readiness || { mil: false, dtcCount: 0, monitors: [] },
-      mode06: [],
-      scannedAt: Date.now(),
-    };
+    const elm = this.elm;
+    return this.exclusive(async () => {
+      const stored = await elm.readDtcs('03');
+      const pending = await elm.readDtcs('07');
+      const permanent = await elm.readDtcs('0a');
+      const readiness = await elm.readReadiness();
+      const freezeFrame = stored.length ? await elm.readFreezeFrame() : {};
+      if (stored.length) stored[0].freezeFrame = true;
+      const dtcs = [
+        ...stored,
+        ...pending.map((d) => ({ ...d, status: 'pending' })),
+        ...permanent.map((d) => ({ ...d, status: 'permanent' })),
+      ];
+      this.lastDtcs = dtcs;
+      return {
+        dtcs,
+        freezeFrame,
+        readiness: readiness || { mil: false, dtcCount: 0, monitors: [] },
+        mode06: [],
+        scannedAt: Date.now(),
+      };
+    });
   }
 
   /* Experimental direct module scan. Generic OBD-II only reaches the ECM;
@@ -664,27 +863,26 @@ export class ObdConnection {
       };
     }
     if (!this.elm) throw new Error('Not connected to an adapter');
+    const elm = this.elm;
 
-    this.pausePolling();
-    try {
-      await this.waitIdle();
-      const modules = await scanElmModules(this.elm, preset, {
-        log: (dir, text) => this.log(dir, text),
-      });
-      return {
-        modules,
-        scannedAt: Date.now(),
-        preset: { id: preset.id, label: preset.label },
-        experimental: true,
-        demo: false,
-        adapter: this.info.adapter,
-        protocol: this.info.protocol,
-      };
-    } finally {
-      try { await this.elm?.restoreDefaults(); } catch { /* adapter may be gone */ }
-      this.resumePolling();
-      this.scheduleTick();
-    }
+    return this.exclusive(async () => {
+      try {
+        const modules = await scanElmModules(elm, preset, {
+          log: (dir, text) => this.log(dir, text),
+        });
+        return {
+          modules,
+          scannedAt: Date.now(),
+          preset: { id: preset.id, label: preset.label },
+          experimental: true,
+          demo: false,
+          adapter: this.info.adapter,
+          protocol: this.info.protocol,
+        };
+      } finally {
+        try { await elm.restoreDefaults(); } catch { /* adapter may be gone */ }
+      }
+    });
   }
 
   async clearDtcs() {
@@ -695,7 +893,8 @@ export class ObdConnection {
       return n;
     }
     if (!this.elm) throw new Error('Not connected');
-    await this.elm.command('04', 6000);
+    const elm = this.elm;
+    await this.exclusive(() => elm.command('04', 6000));
     this.lastDtcs = [];
     return 0;
   }

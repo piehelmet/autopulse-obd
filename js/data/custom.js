@@ -2,31 +2,38 @@
 
 import { evalFormula } from '../core/utils.js';
 import { getState } from '../core/store.js';
+import { sanitizeCustomPid } from '../core/validation.js';
 
-export const customToPid = (c) => ({
-  key: `custom_${c.id}`,
-  pid: String(c.pid || '1234').toUpperCase(),
-  mode: c.mode || '22',
-  name: c.name || 'Custom PID',
-  short: c.name || 'Custom',
-  unit: c.unit || '',
-  category: 'Custom',
-  min: Number(c.min) || 0,
-  max: Number(c.max) || 100,
-  decimals: c.decimals ?? 1,
-  bytes: Number(c.bytes) || 2,
-  custom: true,
-  formula: c.formula || 'A',
-  decode: (bytes) => {
-    try {
-      return evalFormula(c.formula || 'A', bytes);
-    } catch {
-      return NaN;
-    }
-  },
-});
+export const customToPid = (raw) => {
+  const c = sanitizeCustomPid(raw);
+  if (!c) return null;
+  return {
+    key: `custom_${c.id}`,
+    pid: c.pid,
+    mode: c.mode,
+    name: c.name,
+    short: c.name,
+    unit: c.unit,
+    category: 'Custom',
+    min: c.min,
+    max: c.max,
+    decimals: c.decimals,
+    bytes: c.bytes,
+    custom: true,
+    formula: c.formula,
+    decode: (bytes) => {
+      try {
+        return evalFormula(c.formula, bytes);
+      } catch {
+        return NaN;
+      }
+    },
+  };
+};
 
-export const allCustomPids = () => (getState().customPids || []).map(customToPid);
+export const allCustomPids = () => (getState().customPids || [])
+  .map(customToPid)
+  .filter(Boolean);
 
 export const demoBytesFor = (values = {}) => [
   Math.max(0, Math.round(values.speed || 0)),

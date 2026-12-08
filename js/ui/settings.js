@@ -190,7 +190,7 @@ export const render = (view) => {
           ${group('About', `
             <div class="settings-row">
               <div class="sr-text">
-                <b>AutoPulse OBD2 v1.6.0</b>
+                <b>AutoPulse OBD2 v1.6.1</b>
                 <span>Independent offline-capable OBD-II diagnostics PWA. Not affiliated with Car Scanner, ELM Electronics or any vehicle manufacturer.</span>
               </div>
               <div class="sr-control"><span class="chip accent">PWA</span></div>
@@ -296,7 +296,12 @@ export const render = (view) => {
       if (!file) return;
       try {
         importState(file.text);
-        applyTheme(getState().theme);
+        const state = getState();
+        applyTheme(state.theme);
+        connection.setPollRate(state.settings.pollRate);
+        connection.setAutoReconnect(state.settings.autoReconnect);
+        connection.setPreferredProtocol(state.settings.adapterProtocol);
+        connection.setVehicle(activeVehicle());
         toast('Backup imported', { message: file.name, type: 'ok' });
         build();
       } catch (err) {
@@ -351,8 +356,12 @@ export const render = (view) => {
       });
       if (!ok) return;
       resetState();
-      applyTheme(getState().theme);
-      connection.setPollRate(getState().settings.pollRate);
+      const state = getState();
+      applyTheme(state.theme);
+      connection.setPollRate(state.settings.pollRate);
+      connection.setAutoReconnect(state.settings.autoReconnect);
+      connection.setPreferredProtocol(state.settings.adapterProtocol);
+      connection.setVehicle(activeVehicle());
       toast('All data erased', { message: 'AutoPulse has been restored to defaults.', type: 'ok' });
       build();
     });

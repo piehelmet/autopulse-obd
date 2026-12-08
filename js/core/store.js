@@ -1,9 +1,15 @@
 /* AutoPulse OBD2 — persistent application store */
 
 import { uid, debounce } from './utils.js';
+import { safeId, sanitizeCustomPids } from './validation.js';
 
 const KEY = 'autopulse.state.v1';
 const VERSION = 3;
+const MAX_TRIPS = 200;
+const MAX_PERF_RESULTS = 100;
+const MAX_SERVICE_RECORDS = 100;
+const MAX_TRIP_SAMPLES = 900;
+const MAX_DATE = 8.64e15;
 
 const starterVehicle = () => ({
   id: 'veh_default',
@@ -55,25 +61,27 @@ export const defaultDashboards = () => [
   },
 ];
 
+const defaultSettings = () => ({
+  units: 'metric',
+  pollRate: 250,
+  autoConnectDemo: false,
+  autoReconnect: true,
+  autoRecordTrips: false,
+  fuelPrice: 1.75,
+  currency: '€',
+  hudPrimary: 'speed',
+  hudSecondary: 'rpm',
+  shiftLight: 6200,
+  confirmClearCodes: true,
+  showTips: true,
+  serialBaud: 38400,
+  adapterProtocol: 'auto',
+});
+
 const defaults = () => ({
   version: VERSION,
   theme: 'dark',
-  settings: {
-    units: 'metric',
-    pollRate: 250,
-    autoConnectDemo: false,
-    autoReconnect: true,
-    autoRecordTrips: false,
-    fuelPrice: 1.75,
-    currency: '€',
-    hudPrimary: 'speed',
-    hudSecondary: 'rpm',
-    shiftLight: 6200,
-    confirmClearCodes: true,
-    showTips: true,
-    serialBaud: 38400,
-    adapterProtocol: 'auto',
-  },
+  settings: defaultSettings(),
   vehicles: [starterVehicle()],
   activeVehicleId: 'veh_default',
   dashboards: defaultDashboards(),
@@ -84,77 +92,332 @@ const defaults = () => ({
   serviceHistory: [],
   favorites: ['rpm', 'speed', 'coolant', 'fuelLevel', 'voltage', 'throttle'],
   customPids: [],
+  coding: {},
   seenWelcome: false,
   installedAt: Date.now(),
 });
 
-const load = () => {
+/* ------------------------------------------------------------------ */
+/* Normalisation                                                        */
+/* ------------------------------------------------------------------ */
+
+const objectOrEmpty = (value) =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+
+const safeText = (value, fallback = '', max = 200) => {
+  if (typeof value !== 'string') return fallback;
+  const clean = value.trim();
+  return clean ? clean.slice(0, max) : fallback;
+};
+
+const safeNumber = (value, fallback, min = -Infinity, max = Infinity) => {
+  if (value === null || value === undefined || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+};
+
+const safeInt = (value, fallback, min, max) => Math.round(safeNumber(value, fallback, min, max));
+
+const normalizeSettings = (raw) => {
+  const s = objectOrEmpty(raw);
+  const d = defaultSettings();
+  const pollRate = safeInt(s.pollRate, d.pollRate, 80, 5000);
+
+  return {
+    units: s.units === 'imperial' ? 'imperial' : 'metric',
+    pollRate: Math.round(pollRate / 50) * 50,
+    autoConnectDemo: typeof s.autoConnectDemo === 'boolean' ? s.autoConnectDemo : d.autoConnectDemo,
+    autoReconnect: typeof s.autoReconnect === 'boolean' ? s.autoReconnect : d.autoReconnect,
+    autoRecordTrips: typeof s.autoRecordTrips === 'boolean' ? s.autoRecordTrips : d.autoRecordTrips,
+    fuelPrice: safeNumber(s.fuelPrice, d.fuelPrice, 0, 100),
+    currency: safeText(s.currency, d.currency, 4),
+    hudPrimary: safeText(s.hudPrimary, d.hudPrimary, 64),
+    hudSecondary: safeText(s.hudSecondary, d.hudSecondary, 64),
+    shiftLight: safeInt(s.shiftLight, d.shiftLight, 1000, 12000),
+    confirmClearCodes: typeof s.confirmClearCodes === 'boolean' ? s.confirmClearCodes : d.confirmClearCodes,
+    showTips: typeof s.showTips === 'boolean' ? s.showTips : d.showTips,
+    serialBaud: safeInt(s.serialBaud, d.serialBaud, 1200, 1000000),
+    adapterProtocol: safeText(s.adapterProtocol, d.adapterProtocol, 80),
+  };
+};
+
+const normalizeVehicle = (raw, index) => {
+  const v = objectOrEmpty(raw);
+  return {
+    ...v,
+    id: safeId(v.id, 'veh'),
+    name: safeText(v.name, `Vehicle ${index + 1}`, 60),
+    make: safeText(v.make, '', 40),
+    model: safeText(v.model, '', 60),
+    year: safeInt(v.year, new Date().getFullYear(), 1900, 2100),
+    vin: safeText(v.vin, '', 17).toUpperCase().replace(/[^A-Z0-9]/g, ''),
+    vinSpecs: v.vinSpecs && typeof v.vinSpecs === 'object' && !Array.isArray(v.vinSpecs) ? v.vinSpecs : null,
+    vinDecodedAt: safeNumber(v.vinDecodedAt, null, 0, MAX_DATE),
+    vinRecalls: Array.isArray(v.vinRecalls)
+      ? v.vinRecalls.filter((item) => item && typeof item === 'object').slice(0, 50)
+      : [],
+    vinRecallsAt: safeNumber(v.vinRecallsAt, null, 0, MAX_DATE),
+    plate: safeText(v.plate, '', 12),
+    fuel: safeText(v.fuel, 'Gasoline', 30),
+    tank: safeNumber(v.tank, 55, 0, 300),
+    odometer: safeNumber(v.odometer, 0, 0, 1e9),
+    color: safeText(v.color, '#28e0b9', 20),
+    notes: safeText(v.notes, '', 300),
+    createdAt: safeNumber(v.createdAt, Date.now(), 0, MAX_DATE),
+  };
+};
+
+const normalizeVehicles = (list) => {
+  const source = Array.isArray(list) ? list : [];
+  const seen = new Set();
+  const vehicles = source
+    .map((item, index) => normalizeVehicle(item, index))
+    .filter((vehicle) => {
+      if (seen.has(vehicle.id)) vehicle.id = uid('veh');
+      seen.add(vehicle.id);
+      return true;
+    });
+  return vehicles.length ? vehicles : [starterVehicle()];
+};
+
+const DASH_TYPES = new Set(['gauge', 'num', 'bar', 'chart']);
+
+const normalizeDashboardItem = (raw) => {
+  const item = objectOrEmpty(raw);
+  const pid = safeText(item.pid, '', 64);
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(pid)) return null;
+  return {
+    ...item,
+    id: safeId(item.id, 'it'),
+    pid,
+    type: DASH_TYPES.has(item.type) ? item.type : 'gauge',
+    w: safeInt(item.w, 3, 1, 12),
+    h: safeInt(item.h, 2, 1, 4),
+  };
+};
+
+const normalizeDashboard = (raw, index) => {
+  const dash = objectOrEmpty(raw);
+  return {
+    ...dash,
+    id: safeId(dash.id, 'dash'),
+    name: safeText(dash.name, `Page ${index + 1}`, 40),
+    items: (Array.isArray(dash.items) ? dash.items : [])
+      .map(normalizeDashboardItem)
+      .filter(Boolean),
+  };
+};
+
+const normalizeDashboards = (list) => {
+  const source = Array.isArray(list) ? list : [];
+  const seen = new Set();
+  const dashboards = source
+    .map((item, index) => normalizeDashboard(item, index))
+    .filter((dash) => {
+      if (seen.has(dash.id)) dash.id = uid('dash');
+      seen.add(dash.id);
+      return true;
+    });
+  return dashboards.length ? dashboards : defaultDashboards();
+};
+
+const normalizeRecord = (raw, prefix) => {
+  const record = objectOrEmpty(raw);
+  if (!Object.keys(record).length) return null;
+  return {
+    ...record,
+    id: safeId(record.id, prefix),
+    createdAt: safeNumber(record.createdAt, Date.now(), 0, MAX_DATE),
+  };
+};
+
+const compactSamples = (raw, max = MAX_TRIP_SAMPLES) => {
+  const samples = objectOrEmpty(raw);
+  const length = Math.min(
+    Array.isArray(samples.t) ? samples.t.length : 0,
+    Array.isArray(samples.speed) ? samples.speed.length : 0,
+    Array.isArray(samples.fuel) ? samples.fuel.length : 0,
+  );
+  if (!length) return { t: [], speed: [], fuel: [] };
+
+  const step = Math.max(1, Math.ceil(length / max));
+  const t = [];
+  const speed = [];
+  const fuel = [];
+  for (let i = 0; i < length; i += step) {
+    t.push(safeNumber(samples.t[i], 0, 0, 1e9));
+    speed.push(safeNumber(samples.speed[i], 0, 0, 1000));
+    fuel.push(safeNumber(samples.fuel[i], 0, 0, 1000));
+  }
+  const last = length - 1;
+  if ((last % step) !== 0) {
+    t.push(safeNumber(samples.t[last], 0, 0, 1e9));
+    speed.push(safeNumber(samples.speed[last], 0, 0, 1000));
+    fuel.push(safeNumber(samples.fuel[last], 0, 0, 1000));
+  }
+  return { t, speed, fuel };
+};
+
+const normalizeTrips = (list) => {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((raw) => {
+      const trip = normalizeRecord(raw, 'trip');
+      if (!trip) return null;
+      if (trip.samples) trip.samples = compactSamples(trip.samples);
+      return trip;
+    })
+    .filter(Boolean)
+    .slice(0, MAX_TRIPS);
+};
+
+const normalizeStrings = (list, max = 200) => {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const value = item.trim();
+    if (!value || value.length > 80 || out.includes(value)) continue;
+    out.push(value);
+    if (out.length >= max) break;
+  }
+  return out;
+};
+
+const isUnsafeKey = (key) =>
+  key === '__proto__' || key === 'constructor' || key === 'prototype';
+
+const normalizeCoding = (raw) => {
+  const source = objectOrEmpty(raw);
+  const out = {};
+  Object.entries(source).slice(0, 50).forEach(([brandId, modules]) => {
+    if (isUnsafeKey(brandId) || !/^[A-Za-z0-9_-]{1,40}$/.test(brandId)) return;
+    const moduleSource = objectOrEmpty(modules);
+    const moduleOut = {};
+    Object.entries(moduleSource).slice(0, 100).forEach(([moduleId, functions]) => {
+      if (isUnsafeKey(moduleId) || !/^[A-Za-z0-9_-]{1,40}$/.test(moduleId)) return;
+      const functionSource = objectOrEmpty(functions);
+      const functionOut = {};
+      Object.entries(functionSource).slice(0, 100).forEach(([functionId, value]) => {
+        if (isUnsafeKey(functionId)) return;
+        if (/^[A-Za-z0-9_-]{1,40}$/.test(functionId) && typeof value === 'boolean') {
+          functionOut[functionId] = value;
+        }
+      });
+      moduleOut[moduleId] = functionOut;
+    });
+    out[brandId] = moduleOut;
+  });
+  return out;
+};
+
+const normalizeConnection = (raw) => {
+  const link = objectOrEmpty(raw);
+  if (link.mode !== 'serial' && link.mode !== 'bluetooth') return null;
+  return {
+    mode: link.mode,
+    deviceId: safeText(link.deviceId, '', 200),
+    name: safeText(link.name, '', 120),
+    baudRate: safeInt(link.baudRate, 38400, 1200, 1000000),
+    protocol: safeText(link.protocol, 'auto', 80),
+    at: safeNumber(link.at, Date.now(), 0, MAX_DATE),
+  };
+};
+
+export const normalizeState = (saved = {}) => {
+  const src = objectOrEmpty(saved);
   const base = defaults();
+  const version = Number(src.version) || 1;
+
+  const vehicles = normalizeVehicles(src.vehicles);
+  const dashboards = normalizeDashboards(src.dashboards);
+  const state = {
+    version: VERSION,
+    theme: src.theme === 'light' || src.theme === 'classic' ? src.theme : 'dark',
+    settings: normalizeSettings(src.settings),
+    vehicles,
+    activeVehicleId: vehicles.some((v) => v.id === src.activeVehicleId)
+      ? src.activeVehicleId
+      : vehicles[0].id,
+    dashboards,
+    activeDashboardId: dashboards.some((d) => d.id === src.activeDashboardId)
+      ? src.activeDashboardId
+      : dashboards[0].id,
+    lastConnection: normalizeConnection(src.lastConnection),
+    trips: normalizeTrips(src.trips),
+    perfResults: (Array.isArray(src.perfResults) ? src.perfResults : [])
+      .map((item) => normalizeRecord(item, 'perf'))
+      .filter(Boolean)
+      .slice(0, MAX_PERF_RESULTS),
+    serviceHistory: (Array.isArray(src.serviceHistory) ? src.serviceHistory : [])
+      .map((item) => normalizeRecord(item, 'svc'))
+      .filter(Boolean)
+      .slice(0, MAX_SERVICE_RECORDS),
+    favorites: normalizeStrings(src.favorites),
+    customPids: sanitizeCustomPids(src.customPids),
+    coding: normalizeCoding(src.coding),
+    seenWelcome: typeof src.seenWelcome === 'boolean' ? src.seenWelcome : false,
+    installedAt: safeNumber(src.installedAt, base.installedAt, 0, MAX_DATE),
+  };
+
+  // v2: the demo is opt-in. Older installs auto-started the simulator, which
+  // made the demo look like the default vehicle.
+  if (version < 2) {
+    state.settings.autoConnectDemo = false;
+    state.settings.autoReconnect = true;
+    if (state.vehicles.length === 1 && state.vehicles[0].id === 'veh_demo') {
+      state.vehicles = [starterVehicle()];
+      state.activeVehicleId = state.vehicles[0].id;
+    }
+  }
+
+  return state;
+};
+
+/* ------------------------------------------------------------------ */
+/* Persistence                                                          */
+/* ------------------------------------------------------------------ */
+
+const reportStorageError = (err) => {
+  console.warn('AutoPulse: failed to save state', err);
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('autopulse:storage-error', {
+        detail: { message: err?.message || 'Browser storage is full' },
+      }));
+    }
+  } catch { /* CustomEvent may not exist in a test environment */ }
+};
+
+const writeState = () => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch (err) {
+    reportStorageError(err);
+    return false;
+  }
+};
+
+const load = () => {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return base;
+    if (!raw) return defaults();
     const saved = JSON.parse(raw);
-    const merged = {
-      ...base,
-      ...saved,
-      settings: { ...base.settings, ...(saved.settings || {}) },
-    };
-    // Repair arrays that may be missing or invalid
-    for (const k of ['vehicles', 'dashboards', 'trips', 'perfResults', 'serviceHistory', 'favorites', 'customPids']) {
-      if (!Array.isArray(merged[k])) merged[k] = base[k];
-    }
-    // v3: VIN-decoded specs and recall results live on the vehicle profile so
-    // they stay available offline. Add empty defaults to older profiles.
-    merged.vehicles = merged.vehicles.map((vehicle) => {
-      const normalized = {
-        vinSpecs: null,
-        vinDecodedAt: null,
-        vinRecalls: [],
-        vinRecallsAt: null,
-        ...vehicle,
-      };
-      if (!Array.isArray(normalized.vinRecalls)) normalized.vinRecalls = [];
-      return normalized;
-    });
-    // v2: the demo is opt-in. Older installs auto-started the simulator, which
-    // made the demo look like the default vehicle.
-    if ((Number(saved.version) || 1) < 2) {
-      merged.settings.autoConnectDemo = false;
-      merged.settings.autoReconnect = true;
-      if (merged.vehicles.length === 1 && merged.vehicles[0].id === 'veh_demo') {
-        merged.vehicles = [starterVehicle()];
-        merged.activeVehicleId = merged.vehicles[0].id;
-      }
-    }
-    merged.version = VERSION;
-    if (!merged.vehicles.length) merged.vehicles = base.vehicles;
-    if (!merged.dashboards.length) merged.dashboards = base.dashboards;
-    if (!merged.vehicles.some((v) => v.id === merged.activeVehicleId)) {
-      merged.activeVehicleId = merged.vehicles[0].id;
-    }
-    if (!merged.dashboards.some((d) => d.id === merged.activeDashboardId)) {
-      merged.activeDashboardId = merged.dashboards[0].id;
-    }
-    if ((Number(saved.version) || 1) < VERSION) {
-      try { localStorage.setItem(KEY, JSON.stringify(merged)); } catch { /* storage may be full */ }
-    }
+    const merged = normalizeState(saved);
+    if ((Number(saved?.version) || 1) < VERSION) writeState();
     return merged;
   } catch (err) {
     console.warn('AutoPulse: failed to load saved state', err);
-    return base;
+    return defaults();
   }
 };
 
 let state = load();
 const listeners = new Set();
 
-const persist = debounce(() => {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  } catch (err) {
-    console.warn('AutoPulse: failed to save state', err);
-  }
-}, 180);
+const persist = debounce(writeState, 180);
 
 export const getState = () => state;
 
@@ -170,13 +433,7 @@ export const setState = (mutator, { silent = false } = {}) => {
   return state;
 };
 
-export const save = () => {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  } catch (err) {
-    console.warn('AutoPulse: failed to save state', err);
-  }
-};
+export const save = () => writeState();
 
 export const resetState = () => {
   state = defaults();
@@ -189,14 +446,13 @@ export const exportState = () => JSON.stringify(state, null, 2);
 
 export const importState = (text) => {
   const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== 'object') throw new Error('Backup is not a valid object');
-  if (!Array.isArray(parsed.vehicles) && !parsed.settings) throw new Error('Backup does not look like an AutoPulse backup');
-  const base = defaults();
-  state = {
-    ...base,
-    ...parsed,
-    settings: { ...base.settings, ...(parsed.settings || {}) },
-  };
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Backup is not a valid object');
+  }
+  if (!Array.isArray(parsed.vehicles) && !parsed.settings) {
+    throw new Error('Backup does not look like an AutoPulse backup');
+  }
+  state = normalizeState(parsed);
   save();
   listeners.forEach((fn) => fn(state));
   return state;
@@ -243,16 +499,10 @@ export const setActiveVehicle = (id) => {
 /* Remember the last real adapter so the app can offer a one-tap reconnect.
  * Stored silently: this is infrastructure, not a user-visible state change. */
 export const rememberConnection = (link) => {
-  if (!link || !link.mode) return;
+  const clean = normalizeConnection(link);
+  if (!clean) return;
   setState((s) => {
-    s.lastConnection = {
-      mode: link.mode,
-      deviceId: link.deviceId || '',
-      name: link.name || '',
-      baudRate: link.baudRate || null,
-      protocol: link.protocol || 'auto',
-      at: Date.now(),
-    };
+    s.lastConnection = { ...clean, at: Date.now() };
   }, { silent: true });
 };
 
@@ -261,6 +511,7 @@ export const forgetConnection = () => {
 };
 
 export const toggleFavorite = (key) => {
+  if (typeof key !== 'string' || !key.trim()) return;
   setState((s) => {
     const i = s.favorites.indexOf(key);
     if (i >= 0) s.favorites.splice(i, 1);
@@ -270,8 +521,10 @@ export const toggleFavorite = (key) => {
 
 export const addTrip = (trip) => {
   setState((s) => {
-    s.trips.unshift({ id: uid('trip'), createdAt: Date.now(), ...trip });
-    if (s.trips.length > 200) s.trips.length = 200;
+    const record = { id: uid('trip'), createdAt: Date.now(), ...trip };
+    if (record.samples) record.samples = compactSamples(record.samples);
+    s.trips.unshift(record);
+    if (s.trips.length > MAX_TRIPS) s.trips.length = MAX_TRIPS;
   });
 };
 
@@ -284,14 +537,14 @@ export const removeTrip = (id) => {
 export const addPerfResult = (result) => {
   setState((s) => {
     s.perfResults.unshift({ id: uid('perf'), createdAt: Date.now(), ...result });
-    if (s.perfResults.length > 100) s.perfResults.length = 100;
+    if (s.perfResults.length > MAX_PERF_RESULTS) s.perfResults.length = MAX_PERF_RESULTS;
   });
 };
 
 export const addServiceRecord = (record) => {
   setState((s) => {
     s.serviceHistory.unshift({ id: uid('svc'), createdAt: Date.now(), ...record });
-    if (s.serviceHistory.length > 100) s.serviceHistory.length = 100;
+    if (s.serviceHistory.length > MAX_SERVICE_RECORDS) s.serviceHistory.length = MAX_SERVICE_RECORDS;
   });
 };
 

@@ -4,7 +4,9 @@ import { getState, subscribe, activeVehicle, rememberConnection } from './core/s
 import { loadBundledDtcPack } from './data/dtc.js';
 import { hydrateIcons } from './core/icons.js';
 import { initTripRecorder } from './core/trips.js';
+import { record } from './core/history.js';
 import { connection } from './obd/connection.js';
+import { escapeHtml } from './core/utils.js';
 import { toast } from './ui/components.js';
 import { applyTheme, openConnectionModal } from './ui/settings.js';
 import { toggleHud } from './ui/hud.js';
@@ -60,9 +62,14 @@ const setStatus = () => {
       : status === 'connecting' ? 'Connecting…' : status === 'error' ? 'Connection error' : 'Disconnected';
   }
   if (sideAdapter) {
-    sideAdapter.textContent = connected
-      ? `${connection.info.adapter} · ${connection.info.firmware}`
-      : connection.error || 'No adapter connected';
+    const adapter = connection.info.adapter || '';
+    const firmware = connection.info.firmware || '';
+    // Adapters that report only a firmware string would otherwise show
+    // "ELM327 v1.5 · ELM327 v1.5".
+    const detail = adapter && firmware && adapter !== firmware
+      ? `${adapter} · ${firmware}`
+      : (adapter || firmware);
+    sideAdapter.textContent = connected ? detail : (connection.error || 'No adapter connected');
   }
   if (sideBtn) sideBtn.textContent = connected ? 'Manage connection' : 'Connection setup';
 };
@@ -108,7 +115,8 @@ const renderRoute = () => {
     cleanup = route.render(view) || null;
   } catch (err) {
     console.error('AutoPulse: failed to render screen', name, err);
-    view.innerHTML = `<div class="empty"><b>This screen failed to load</b><p>${String(err?.message || err)}</p><button class="btn btn-primary btn-sm" onclick="location.reload()">Reload app</button></div>`;
+    view.innerHTML = `<div class="empty"><b>This screen failed to load</b><p>${escapeHtml(String(err?.message || err))}</p><button class="btn btn-primary btn-sm" data-reload>Reload app</button></div>`;
+    view.querySelector('[data-reload]')?.addEventListener('click', () => location.reload());
   }
   hydrateIcons(document);
   setStatus();
@@ -205,6 +213,16 @@ const boot = () => {
   });
   connection.on('reconnected', () => {
     toast('Adapter reconnected', { message: connection.info.adapter, type: 'ok' });
+  });
+  // Keep a short rolling history for the live sparklines and chart widgets.
+  connection.on('data', (values) => record(values));
+
+  window.addEventListener('autopulse:storage-error', (event) => {
+    toast('Could not save data', {
+      message: event.detail?.message || 'Browser storage is full. Export a backup and remove old trips.',
+      type: 'err',
+      timeout: 7000,
+    });
   });
 
   if (!location.hash) {

@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0f14" />
+  <title>AutoPulse OBD2 — ELM327 harness</title>
+  <link rel="stylesheet" href="../css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#/dashboard" aria-label="AutoPulse home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><path d="M6 27h7l4-11 6 20 5-14 3 5h11" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="39" cy="27" r="3.2" fill="currentColor"/></svg>
+        </span>
+        <span class="brand-text"><b>AutoPulse</b><small>OBD2 DIAGNOSTICS</small></span>
+      </a>
+
+      <nav class="nav" aria-label="Main">
+        <a href="#/dashboard" data-route="dashboard"><span class="ico" data-icon="gauge"></span><span>Dashboard</span></a>
+        <a href="#/live" data-route="live"><span class="ico" data-icon="pulse"></span><span>Live data</span></a>
+        <a href="#/diagnostics" data-route="diagnostics"><span class="ico" data-icon="alert"></span><span>Diagnostics</span></a>
+        <a href="#/trips" data-route="trips"><span class="ico" data-icon="route"></span><span>Trips</span></a>
+        <a href="#/performance" data-route="performance"><span class="ico" data-icon="flag"></span><span>Performance</span></a>
+        <a href="#/service" data-route="service"><span class="ico" data-icon="wrench"></span><span>Service &amp; coding</span></a>
+        <a href="#/terminal" data-route="terminal"><span class="ico" data-icon="terminal"></span><span>Terminal</span></a>
+        <a href="#/garage" data-route="garage"><span class="ico" data-icon="car"></span><span>Garage</span></a>
+        <a href="#/settings" data-route="settings"><span class="ico" data-icon="cog"></span><span>Settings</span></a>
+      </nav>
+
+      <div class="side-connect">
+        <div class="conn-line">
+          <span class="status-dot off" id="sideStatusDot"></span>
+          <span id="sideStatusText">Disconnected</span>
+        </div>
+        <div class="conn-sub" id="sideAdapterText">No adapter connected</div>
+        <button class="btn btn-primary btn-sm btn-block" id="sideConnectBtn" type="button">Connection setup</button>
+      </div>
+      <div class="side-foot">AutoPulse v1.6.1 · offline ready</div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Open menu">
+          <span class="ico" data-icon="menu"></span>
+        </button>
+        <div class="top-title">
+          <h1 id="pageTitle">Dashboard</h1>
+          <p id="pageSub">Live vehicle telemetry</p>
+        </div>
+        <div class="top-actions">
+          <button class="pill" id="vehiclePill" type="button" title="Active vehicle">
+            <span class="ico" data-icon="car"></span><span id="vehiclePillText">My vehicle</span>
+          </button>
+          <button class="pill conn-pill" id="connPill" type="button" title="Connection status">
+            <span class="status-dot off" id="topStatusDot"></span><span id="topStatusText">Offline</span>
+          </button>
+          <button class="icon-btn" id="hudBtn" type="button" title="HUD mode" aria-label="HUD mode">
+            <span class="ico" data-icon="hud"></span>
+          </button>
+        </div>
+      </header>
+
+      <main id="view" class="view" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <nav class="mobile-nav" aria-label="Mobile">
+    <a href="#/dashboard" data-route="dashboard"><span class="ico" data-icon="gauge"></span><span>Dash</span></a>
+    <a href="#/live" data-route="live"><span class="ico" data-icon="pulse"></span><span>Live</span></a>
+    <a href="#/diagnostics" data-route="diagnostics"><span class="ico" data-icon="alert"></span><span>DTC</span></a>
+    <a href="#/trips" data-route="trips"><span class="ico" data-icon="route"></span><span>Trips</span></a>
+    <a href="#/garage" data-route="garage"><span class="ico" data-icon="car"></span><span>Garage</span></a>
+    <a href="#/settings" data-route="settings"><span class="ico" data-icon="cog"></span><span>More</span></a>
+  </nav>
+
+  <div id="modalRoot"></div>
+  <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+  <div id="hudOverlay" class="hud-overlay" hidden></div>
+
+  <!-- Fake Web Serial adapter. It speaks the same line protocol as an ELM327,
+       so the real SerialTransport, Elm327 and polling code run unchanged. -->
+  <script>
+    (() => {
+      const enc = new TextEncoder();
+      const dec = new TextDecoder();
+      window.__elmCommands = [];
+      window.__elmBatch = [];
+
+      const MODE01 = {
+        '04': '33', '05': '7B', '0B': '65', '0C': '1A F8', '0D': '32',
+        '0E': '80', '0F': '44', '10': '01 2C', '11': '33', '1F': '01 2C',
+        '21': '00 00', '23': '00 00', '2C': '00', '2D': '80', '2F': '40',
+        '31': '01 00', '33': '65', '3C': '80 00', '42': '36 B0', '43': '80 00',
+        '44': '80 00', '46': '3C', '49': '00', '4C': '00', '5C': '82', '5E': '00 64',
+        '01': '82 77 A5 00', '00': 'BE 3F A8 13',
+      };
+
+      const reply = (command) => {
+        const cmd = command.trim().toUpperCase();
+        window.__elmCommands.push(cmd);
+        window.__elmBatch.push(cmd);
+        if (cmd === 'ATZ' || cmd === 'ATI') return 'ELM327 v1.5';
+        if (cmd === 'ATDP') return 'AUTO, ISO 15765-4 (CAN 11/500)';
+        if (cmd.startsWith('AT')) return 'OK';
+        if (cmd === '03') return '0: 43 05 01 33 03 02\r1: 01 71 02 00 04 20';
+        if (cmd === '07') return '47 01 71';
+        if (cmd === '0A') return '4A 01 42';
+        if (cmd === '04') return '44';
+        if (cmd.startsWith('09')) return 'NO DATA';
+        if (/^02[0-9A-F]{2}00$/.test(cmd)) {
+          const pid = cmd.slice(2, 4);
+          if (pid === '0C') return '42 0C 00 1A F8';
+          if (pid === '0D') return '42 0D 00 32';
+          if (pid === '05') return '42 05 00 7B';
+          return 'NO DATA';
+        }
+        if (/^01[0-9A-F]{2}$/.test(cmd)) {
+          const data = MODE01[cmd.slice(2, 4)];
+          return data ? `41 ${cmd.slice(2, 4)} ${data}` : 'NO DATA';
+        }
+        return 'NO DATA';
+      };
+
+      let pendingText = '';
+      const port = {
+        async open() {
+          pendingText = '';
+          let controller = null;
+          this._readable = new ReadableStream({
+            start(c) { controller = c; },
+            cancel() {},
+          });
+          this._enqueue = (text) => {
+            try { controller.enqueue(enc.encode(text)); } catch { /* closed */ }
+          };
+          this._writable = new WritableStream({
+            write(chunk) {
+              pendingText += dec.decode(chunk);
+              if (!pendingText.includes('\r')) return;
+              const lines = pendingText.split('\r');
+              pendingText = lines.pop();
+              for (const line of lines) {
+                if (!line.trim()) continue;
+                port._enqueue(`${reply(line)}\r\r>`);
+              }
+            },
+          });
+        },
+        async close() {
+          try { this._readable?.cancel(); } catch { /* ignore */ }
+          this._readable = null;
+          this._writable = null;
+          this._enqueue = null;
+        },
+        get readable() { return this._readable; },
+        get writable() { return this._writable; },
+      };
+
+      Object.defineProperty(navigator, 'serial', {
+        configurable: true,
+        value: {
+          requestPort: async () => port,
+          getPorts: async () => [port],
+          addEventListener() {},
+          removeEventListener() {},
+        },
+      });
+
+      // The harness runs under /tests/, where there is no service worker.
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: { register: async () => ({ scope: '/' }), addEventListener() {} },
+      });
+    })();
+  </script>
+  <script type="module" src="../js/app.js"></script>
+</body>
+</html>
