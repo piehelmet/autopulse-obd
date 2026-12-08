@@ -13,10 +13,11 @@ import { isNativeApp } from '../obd/native-ble.js';
 import { dtcLibraryInfo, applyDtcPack } from '../data/dtc.js';
 import { download, pickFile, escapeHtml } from '../core/utils.js';
 
-const THEME_META = { dark: '#0a0f14', light: '#eef3f7', classic: '#161009' };
+const THEME_META = { dark: '#0a0f14', light: '#eef3f7', classic: '#161009', nova: '#0a0a10' };
+const THEMES = ['dark', 'light', 'classic', 'nova'];
 
 export const applyTheme = (theme = 'dark') => {
-  const t = theme === 'light' || theme === 'classic' ? theme : 'dark';
+  const t = THEMES.includes(theme) ? theme : 'dark';
   document.documentElement.dataset.theme = t;
   document.documentElement.dataset.gaugeStyle = t === 'classic' ? 'classic' : 'modern';
   const meta = document.querySelector('meta[name="theme-color"]');
@@ -118,11 +119,21 @@ export const render = (view) => {
           `)}
 
           ${group('Units &amp; display', `
-            ${row('Theme', 'Dark for night driving, Light for daylight, Classic for analogue gauges and a warm instrument-panel look.', `
-              <div class="segmented" id="setTheme">
-                <button type="button" data-theme-choice="dark" class="${s.theme !== 'light' && s.theme !== 'classic' ? 'active' : ''}">${icon('moon')}<span>Dark</span></button>
-                <button type="button" data-theme-choice="light" class="${s.theme === 'light' ? 'active' : ''}">${icon('sun')}<span>Light</span></button>
-                <button type="button" data-theme-choice="classic" class="${s.theme === 'classic' ? 'active' : ''}">${icon('gauge')}<span>Classic</span></button>
+            <div class="settings-row theme-row">
+              <div class="sr-text"><b>Theme</b><span>Dark for night driving, Light for daylight, Nova for a modern violet-on-graphite look, Classic for analogue gauges and a warm instrument-panel feel.</span></div>
+              <div class="sr-control">
+                <div class="segmented" id="setTheme">
+                  <button type="button" data-theme-choice="dark" class="${s.theme === 'dark' ? 'active' : ''}">${icon('moon')}<span>Dark</span></button>
+                  <button type="button" data-theme-choice="light" class="${s.theme === 'light' ? 'active' : ''}">${icon('sun')}<span>Light</span></button>
+                  <button type="button" data-theme-choice="nova" class="${s.theme === 'nova' ? 'active' : ''}">${icon('zap')}<span>Nova</span></button>
+                  <button type="button" data-theme-choice="classic" class="${s.theme === 'classic' ? 'active' : ''}">${icon('gauge')}<span>Classic</span></button>
+                </div>
+              </div>
+            </div>
+            ${row('Navigation', 'Classic keeps the flat sidebar. Clean groups screens into Drive, Diagnose and Tools. Press Ctrl+K (⌘K on a Mac) to jump to any screen or action.', `
+              <div class="segmented" id="setNav">
+                <button type="button" data-nav-choice="classic" class="${settings.navigation !== 'clean' ? 'active' : ''}">Classic</button>
+                <button type="button" data-nav-choice="clean" class="${settings.navigation === 'clean' ? 'active' : ''}">Clean</button>
               </div>`)}
             ${row('Units', 'Metric uses km/h, km, °C, L and kPa. Imperial uses mph, mi, °F, gal and psi.', `
               <div class="segmented" id="setUnits">
@@ -190,7 +201,7 @@ export const render = (view) => {
           ${group('About', `
             <div class="settings-row">
               <div class="sr-text">
-                <b>AutoPulse OBD2 v1.6.1</b>
+                <b>AutoPulse OBD2 v1.7.0</b>
                 <span>Independent offline-capable OBD-II diagnostics PWA. Not affiliated with Car Scanner, ELM Electronics or any vehicle manufacturer.</span>
               </div>
               <div class="sr-control"><span class="chip accent">PWA</span></div>
@@ -267,6 +278,13 @@ export const render = (view) => {
         const theme = btn.dataset.themeChoice;
         setState((st) => { st.theme = theme; });
         applyTheme(theme);
+        build();
+      });
+    });
+
+    view.querySelectorAll('[data-nav-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setState((st) => { st.settings.navigation = btn.dataset.navChoice; });
         build();
       });
     });

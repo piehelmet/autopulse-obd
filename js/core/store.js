@@ -74,6 +74,7 @@ const defaultSettings = () => ({
   shiftLight: 6200,
   confirmClearCodes: true,
   showTips: true,
+  navigation: 'classic',
   serialBaud: 38400,
   adapterProtocol: 'auto',
 });
@@ -137,6 +138,7 @@ const normalizeSettings = (raw) => {
     shiftLight: safeInt(s.shiftLight, d.shiftLight, 1000, 12000),
     confirmClearCodes: typeof s.confirmClearCodes === 'boolean' ? s.confirmClearCodes : d.confirmClearCodes,
     showTips: typeof s.showTips === 'boolean' ? s.showTips : d.showTips,
+    navigation: s.navigation === 'clean' ? 'clean' : 'classic',
     serialBaud: safeInt(s.serialBaud, d.serialBaud, 1200, 1000000),
     adapterProtocol: safeText(s.adapterProtocol, d.adapterProtocol, 80),
   };
@@ -334,7 +336,7 @@ export const normalizeState = (saved = {}) => {
   const dashboards = normalizeDashboards(src.dashboards);
   const state = {
     version: VERSION,
-    theme: src.theme === 'light' || src.theme === 'classic' ? src.theme : 'dark',
+    theme: ['dark', 'light', 'classic', 'nova'].includes(src.theme) ? src.theme : 'dark',
     settings: normalizeSettings(src.settings),
     vehicles,
     activeVehicleId: vehicles.some((v) => v.id === src.activeVehicleId)

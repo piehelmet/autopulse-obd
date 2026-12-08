@@ -100,7 +100,10 @@ export const modal = ({
   if (onMount) onMount(api);
 
   setTimeout(() => {
-    const focusable = modalEl.querySelector('input, select, textarea, button.btn-primary, button');
+    // Prefer a field or the primary action over the close button, which comes
+    // first in the DOM and would otherwise always take initial focus.
+    const focusable = modalEl.querySelector('input, select, textarea, button.btn-primary')
+      || modalEl.querySelector('button');
     if (focusable) focusable.focus({ preventScroll: true });
   }, 40);
 

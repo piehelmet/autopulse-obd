@@ -16,7 +16,7 @@ Open **<https://piehelmet.github.io/autopulse-obd/>** in Chrome or Edge. Install
 
 Download **[AutoPulse-OBD2-1.6.0.apk](https://github.com/piehelmet/autopulse-obd/releases/download/v1.6.0/AutoPulse-OBD2-1.6.0.apk)** and open it on an Android 7.0+ phone. Allow installs from your browser or file manager when prompted.
 
-> The Android build currently ships version 1.6.0. The hosted web app and this source tree are 1.6.1; the APK is produced from a separate Capacitor project, so rebuild it from that project to publish a matching Android build.
+> The Android build currently ships version 1.6.0. The hosted web app and this source tree are 1.7.0; the APK is produced from a separate Capacitor project, so rebuild it from that project to publish a matching Android build.
 
 The APK is a self-contained native app. Every asset is bundled inside it, so it works with no internet connection at all — even on first launch. It does **not** use the Chrome app, has no URL bar, and does not depend on GitHub Pages being reachable. Bluetooth ELM327 adapters are reached through the Android Bluetooth LE stack directly.
 
@@ -96,8 +96,9 @@ How the Bluetooth picker appears depends on where you run the app:
 | Raw ELM327 terminal | Implemented | AT and OBD commands, history, quick commands, copy/save log. |
 | Vehicle profiles / garage | Implemented | Presets, VIN, tank, odometer, notes and per-vehicle trip stats. A complete VIN loads manufacturer specs and NHTSA safety recalls automatically, and the profile is reachable from the dashboard. |
 | HUD / mirrored display | Implemented | Configurable primary and secondary metric. |
-| Dark / light / classic theme, metric / imperial units | Implemented | Persisted locally. Classic swaps the gauges for analogue dials with a warm instrument-panel palette. |
+| Dark / light / Nova / classic themes, metric / imperial units | Implemented | Persisted locally. Nova is a modern graphite palette with an electric violet accent; Classic swaps the gauges for analogue dials with a warm instrument-panel palette. |
 | Local backup / restore | Implemented | Full JSON export and import. |
+| Clean navigation and quick jump | Implemented | Optional grouped sidebar (Drive / Diagnose / Tools) plus a Ctrl+K palette for screens and actions. |
 | Offline use | Implemented | Service worker precaches the complete app. |
 | Cloud sync / account | Not implemented | Everything is local by design; export JSON for backup. |
 | CarPlay / Android Auto | Not implemented | The PWA can be installed on a phone, but not projected to the car head unit. |
@@ -118,15 +119,25 @@ How the Bluetooth picker appears depends on where you run the app:
 - **Service & coding** — 12 guided service routines and manufacturer coding catalogues (clearly marked simulated).
 - **Terminal** — raw ELM327 command console with logging.
 - **Garage** — vehicle profiles, presets, active vehicle selection, VIN decoding, manufacturer specs, NHTSA safety recalls and per-vehicle history.
-- **Settings** — connection setup, polling, units, theme (dark, light, classic analogue), HUD metrics, fuel price, code-library updates, backup/restore and data erase.
+- **Settings** — connection setup, polling, units, theme (dark, light, nova, classic analogue), navigation layout, HUD metrics, fuel price, code-library updates, backup/restore and data erase.
 
 ### Themes
 
-The theme picker in **Settings → Units & display** offers three looks:
+The theme picker in **Settings → Units & display** offers four looks:
 
 - **Dark** — the default high-contrast night palette.
 - **Light** — bright daylight palette.
+- **Nova** — a modern neutral-graphite palette with an electric violet accent, cyan secondary, softer borders and larger corner radii. Gauges keep the modern sweep design and follow the violet accent.
 - **Classic** — warm walnut and brass instrument-panel palette with analogue gauges: cream dial faces, chrome bezels, serif numerals, a red needle and an odometer-style digital readout. The choice is saved with the rest of the app state.
+
+### Navigation
+
+**Settings → Units & display → Navigation** switches between two layouts:
+
+- **Classic** — the flat sidebar list used since 1.0, in its original order.
+- **Clean** — the same screens grouped under **Drive** (Dashboard, Live data, Trips), **Diagnose** (Diagnostics, Performance, Service & coding) and **Tools** (Terminal, Garage, Settings). The mobile bottom bar is unchanged.
+
+Press **Ctrl+K** (⌘K on macOS) or tap the search icon in the top bar to open **Quick jump**. Type to filter screens and actions, use ↑/↓ to move and Enter to open. Besides every screen, it can open connection setup, start the demo vehicle or toggle HUD mode.
 
 ### Garage, VIN specs and history
 

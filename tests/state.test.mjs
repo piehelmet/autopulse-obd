@@ -10,6 +10,7 @@ globalThis.localStorage = {
 const { escapeHtml, evalFormula, isValidFormula } = await import('../js/core/utils.js');
 const { sanitizeCustomPid, sanitizeCustomPids } = await import('../js/core/validation.js');
 const { normalizeState, importState } = await import('../js/core/store.js');
+const { filterItems } = await import('../js/ui/palette.js');
 
 // Formula parser.
 assert.equal(evalFormula('((A*256)+B)/10', [1, 2]), 25.8);
@@ -72,6 +73,18 @@ const hostile = {
 
 const state = normalizeState(hostile);
 assert.equal(state.theme, 'dark');
+
+// Known themes survive normalisation; unknown values fall back to dark.
+assert.equal(normalizeState({ ...hostile, theme: 'nova' }).theme, 'nova');
+assert.equal(normalizeState({ ...hostile, theme: 'classic' }).theme, 'classic');
+assert.equal(normalizeState({ ...hostile, theme: 'light' }).theme, 'light');
+assert.equal(normalizeState({ ...hostile, theme: 'neon' }).theme, 'dark');
+
+// Navigation mode is whitelisted; unknown values fall back to the classic list.
+assert.equal(normalizeState({ ...hostile, settings: { navigation: 'clean' } }).settings.navigation, 'clean');
+assert.equal(normalizeState({ ...hostile, settings: { navigation: 'classic' } }).settings.navigation, 'classic');
+assert.equal(normalizeState({ ...hostile, settings: { navigation: 'sidebar' } }).settings.navigation, 'classic');
+
 assert.equal(state.settings.pollRate >= 80, true);
 assert.equal(state.settings.units, 'metric');
 assert.equal(state.settings.shiftLight <= 12000, true);
@@ -93,5 +106,11 @@ assert.throws(() => importState('[]'), /not a valid object/);
 assert.throws(() => importState('"nope"'), /not a valid object/);
 const imported = importState(JSON.stringify(hostile));
 assert.equal(imported.customPids.length, 1);
+
+// Quick-jump ranking: a label match beats a screen that merely lists the word.
+assert.equal(filterItems('connection')[0].label, 'Connection setup');
+assert.equal(filterItems('diag')[0].label, 'Diagnostics');
+assert.equal(filterItems('zzzz').length, 0);
+assert.deepEqual(filterItems('').slice(0, 2).map((item) => item.label), ['Dashboard', 'Live data']);
 
 console.log('All state and formula assertions passed.');

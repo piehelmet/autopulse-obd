@@ -10,6 +10,7 @@ import { escapeHtml } from './core/utils.js';
 import { toast } from './ui/components.js';
 import { applyTheme, openConnectionModal } from './ui/settings.js';
 import { toggleHud } from './ui/hud.js';
+import { openPalette } from './ui/palette.js';
 
 import * as dashboardScreen from './ui/dashboard.js';
 import * as liveScreen from './ui/live.js';
@@ -36,6 +37,45 @@ const routes = {
 let cleanup = null;
 let currentRoute = '';
 let lastVehicleId = '';
+
+/* Sidebar order for the classic layout, and the grouped layout used by the
+   "Clean" navigation mode. */
+const NAV_ORDER = ['dashboard', 'live', 'diagnostics', 'trips', 'performance', 'service', 'terminal', 'garage', 'settings'];
+const NAV_GROUPS = [
+  { label: 'Drive', routes: ['dashboard', 'live', 'trips'] },
+  { label: 'Diagnose', routes: ['diagnostics', 'performance', 'service'] },
+  { label: 'Tools', routes: ['terminal', 'garage', 'settings'] },
+];
+
+const applyNavigation = (mode) => {
+  const nav = document.querySelector('.sidebar .nav');
+  if (!nav) return;
+  const clean = mode === 'clean';
+  document.documentElement.dataset.nav = clean ? 'clean' : 'classic';
+  const anchors = new Map([...nav.querySelectorAll('a[data-route]')].map((a) => [a.dataset.route, a]));
+  nav.querySelectorAll('.nav-label').forEach((el) => el.remove());
+
+  if (!clean) {
+    NAV_ORDER.forEach((name) => {
+      const link = anchors.get(name);
+      if (link) nav.appendChild(link);
+    });
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  NAV_GROUPS.forEach((group) => {
+    const label = document.createElement('p');
+    label.className = 'nav-label';
+    label.textContent = group.label;
+    fragment.appendChild(label);
+    group.routes.forEach((name) => {
+      const link = anchors.get(name);
+      if (link) fragment.appendChild(link);
+    });
+  });
+  nav.replaceChildren(fragment);
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -138,6 +178,14 @@ const bindChrome = () => {
   $('connPill')?.addEventListener('click', () => openConnectionModal());
   $('vehiclePill')?.addEventListener('click', () => { location.hash = '#/garage'; });
   $('hudBtn')?.addEventListener('click', () => toggleHud());
+  $('searchBtn')?.addEventListener('click', () => openPalette());
+
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openPalette();
+    }
+  });
 
   document.querySelectorAll('.sidebar .nav a, .mobile-nav a').forEach((a) => {
     a.addEventListener('click', () => document.body.classList.remove('nav-open'));
@@ -178,6 +226,7 @@ const bindStore = () => {
 
   subscribe((state) => {
     applyTheme(state.theme);
+    applyNavigation(state.settings.navigation);
     setVehiclePill();
     connection.setAutoReconnect(state.settings.autoReconnect);
     connection.setPreferredProtocol(state.settings.adapterProtocol);
@@ -195,6 +244,7 @@ const boot = () => {
   bindStore();
   registerServiceWorker();
   initTripRecorder();
+  applyNavigation(getState().settings.navigation);
 
   connection.setPollRate(getState().settings.pollRate);
   connection.setAutoReconnect(getState().settings.autoReconnect);
