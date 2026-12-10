@@ -15,6 +15,7 @@ Run one suite:
 ```sh
 node tests/obd.test.mjs
 node tests/state.test.mjs
+node tests/us-data.test.mjs
 node tests/elm327.test.mjs
 node tests/sw.test.mjs
 ```
@@ -23,7 +24,9 @@ node tests/sw.test.mjs
   parsing: single and multiple ECUs, ISO-TP framing, ELM327 `0:`/`1:` formatting,
   count bytes, padding, adapter chatter, and spark/compression monitor layouts.
 - `state.test.mjs` covers the custom-PID formula parser, custom-PID sanitising,
-  HTML escaping, and normalisation of hostile imported backups.
+  HTML escaping, navigation normalisation and hostile imported backups.
+- `us-data.test.mjs` covers EPA menu/detail parsing, NHTSA complaint summaries,
+  NCAP rating selection and sanitising of cached US vehicle data.
 - `elm327.test.mjs` drives the real `Elm327` handshake, PID decoding, request
   serialization, stale-reply clearing, DTC/freeze-frame reads, polling, scan
   exclusivity and disconnect behaviour against fixtures in `mock-elm327.mjs`.

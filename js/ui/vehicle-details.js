@@ -1,11 +1,12 @@
 /* AutoPulse OBD2 — vehicle specs, recalls and local history modal */
 
 import { getState, updateVehicle, activeVehicle } from '../core/store.js';
-import { decodeVin, fetchRecalls, isValidVin, normalizeVin, vinCheckDigit } from '../data/vin.js';
+import { decodeVin, fetchRecalls, fetchUsVehicleData, isValidVin, normalizeVin, vinCheckDigit } from '../data/vin.js';
 import { collectVehicleHistory } from '../core/vehicle-history.js';
 import { formatDistance, formatSpeed, formatVolume, units } from '../core/display.js';
 import { icon } from '../core/icons.js';
 import { modal } from './components.js';
+import { usDataCard } from './us-data-card.js';
 import { escapeHtml, fmtDate, fmtTime } from '../core/utils.js';
 
 const vehicleLabel = (vehicle) => {
@@ -195,8 +196,9 @@ const bodyHtml = (vehicle, note, busy) => `
       ${specsHtml(vehicle, busy)}
       ${recallsHtml(vehicle, busy)}
     </div>
+    <div style="margin-top:14px">${usDataCard(vehicle, busy)}</div>
     <div style="margin-top:14px">${historyHtml(vehicle)}</div>
-    <div class="callout" style="margin-top:14px">${icon('shield')}<div>Specs and recalls come from official NHTSA public data. They are a guide, not a substitute for the manufacturer's build sheet or a dealer recall check by VIN.</div></div>
+    <div class="callout" style="margin-top:14px">${icon('shield')}<div>Specs and recalls come from official NHTSA public data. EPA economy, owner complaints and NCAP ratings come from FuelEconomy.gov and api.nhtsa.gov. They are a guide, not a substitute for the manufacturer's build sheet or a dealer check by VIN.</div></div>
   </div>`;
 
 /* Open the specs/history modal for one vehicle. `onChange` lets the caller
@@ -319,9 +321,45 @@ export const openVehicleDetails = (vehicleId, { onChange = null } = {}) => {
     draw();
   };
 
+  const refreshUs = async () => {
+    const vehicle = current();
+    const specs = vehicle.vinSpecs || {};
+    const make = specs.make || vehicle.make;
+    const model = specs.model || vehicle.model;
+    const year = specs.year || vehicle.year;
+    if (!make || !model || !year) {
+      note = { type: 'warn', text: 'Decode the VIN first, or add make, model and year in the Garage.' };
+      draw();
+      return;
+    }
+
+    busy = true;
+    note = { type: '', text: 'Contacting FuelEconomy.gov and NHTSA…' };
+    draw();
+
+    const outcome = await fetchUsVehicleData(vehicle);
+    const now = Date.now();
+    const patch = { id: vehicle.id };
+    if (outcome.epa) { patch.epa = outcome.epa; patch.epaAt = now; }
+    if (outcome.complaints) { patch.complaints = outcome.complaints; patch.complaintsAt = now; }
+    if (outcome.safety) { patch.safety = outcome.safety; patch.safetyAt = now; }
+    if (Object.keys(patch).length > 1) updateVehicle(patch);
+
+    const parts = [];
+    parts.push(outcome.epa ? `EPA ${outcome.epa.combined} MPG combined.` : `EPA: ${outcome.errors.epa || 'no rating'}`);
+    parts.push(outcome.safety ? `NCAP overall ${outcome.safety.overall || '—'}/5.` : `NCAP: ${outcome.errors.safety || 'no rating'}`);
+    parts.push(outcome.complaints ? `${outcome.complaints.count} owner complaint${outcome.complaints.count === 1 ? '' : 's'}.` : `Complaints: ${outcome.errors.complaints || 'unavailable'}`);
+    const failed = Object.keys(outcome.errors).length;
+    note = { type: failed ? 'warn' : 'ok', text: parts.join(' ') };
+    busy = false;
+    if (onChange) onChange();
+    draw();
+  };
+
   const bind = () => {
     root.querySelector('[data-lookup]')?.addEventListener('click', lookup);
     root.querySelector('[data-recalls]')?.addEventListener('click', checkRecalls);
+    root.querySelector('[data-us]')?.addEventListener('click', refreshUs);
     root.querySelector('[data-garage]')?.addEventListener('click', () => {
       api.close();
       location.hash = '#/garage';

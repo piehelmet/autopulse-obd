@@ -685,6 +685,9 @@ input[type=range]{width:100%;accent-color:var(--accent);height:20px}
 .recall-list{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow:auto;padding-right:2px}
 .recall-item{padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)}
 .recall-item p{margin:6px 0 0;line-height:1.45}
+.us-block{padding:10px 0;border-top:1px solid var(--line)}
+.us-block:first-of-type{border-top:0;padding-top:2px}
+.us-card .recall-list{max-height:260px}
 .vin-lookup{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--panel)}
 .vin-status{margin-top:3px;line-height:1.45}
 .vin-status.ok{color:var(--ok)}

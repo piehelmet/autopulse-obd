@@ -326,11 +326,18 @@ const makeUpdater = (root, dash) => {
 
     // KPI cards
     const fuel = values.fuelLevel;
+    const vehicle = activeVehicle();
     const cons = consumption(values.fuelRate, values.speed);
-    const l100 = cons.value ? (getState().settings.units === 'imperial' ? 235.215 / cons.value : cons.value) : 7.5;
-    const rng = rangeKm(fuel, activeVehicle()?.tank || 55, l100);
+    const epaMpg = Number(vehicle?.epa?.combined);
+    const epaL100 = epaMpg > 0 ? 235.215 / epaMpg : 7.5;
+    const imperialUnits = getState().settings.units === 'imperial';
+    const l100 = cons.value ? (imperialUnits ? 235.215 / cons.value : cons.value) : epaL100;
+    const rng = rangeKm(fuel, vehicle?.tank || 55, l100);
+    const fallbackFoot = epaMpg > 0
+      ? (imperialUnits ? `EPA combined ${Math.round(epaMpg)} MPG` : `EPA combined ${epaL100.toFixed(1)} L/100 km`)
+      : 'Based on 7.5 L/100 km';
     setText(root, '#kRange', rng === null ? '—' : formatDistance(rng));
-    setText(root, '#kRangeFoot', cons.value ? `${cons.value.toFixed(1)} ${cons.unit} average` : 'Based on 7.5 L/100 km');
+    setText(root, '#kRangeFoot', cons.value ? `${cons.value.toFixed(1)} ${cons.unit} average` : fallbackFoot);
     setText(root, '#kFuel', fuel === undefined ? '—' : Math.round(fuel));
     setText(root, '#kBattery', values.voltage === undefined ? '—' : values.voltage.toFixed(2));
     const odo = values.odometer ?? activeVehicle()?.odometer;

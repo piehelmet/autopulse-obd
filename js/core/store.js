@@ -144,6 +144,87 @@ const normalizeSettings = (raw) => {
   };
 };
 
+const nullableNumber = (value, min, max) => safeNumber(value, null, min, max);
+
+const epaRating = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const combined = nullableNumber(raw.combined, 0, 200);
+  if (!combined) return null;
+  return {
+    id: nullableNumber(raw.id, 0, 1e9),
+    year: nullableNumber(raw.year, 1900, 2100),
+    make: safeText(raw.make, '', 40),
+    model: safeText(raw.model, '', 60),
+    description: safeText(raw.description, '', 90),
+    fuelType: safeText(raw.fuelType, '', 40),
+    city: nullableNumber(raw.city, 0, 200),
+    highway: nullableNumber(raw.highway, 0, 200),
+    combined,
+    annualFuelCost: nullableNumber(raw.annualFuelCost, 0, 1e6),
+    co2PerMile: nullableNumber(raw.co2PerMile, 0, 1e6),
+    rangeMiles: nullableNumber(raw.rangeMiles, 0, 5000),
+    drive: safeText(raw.drive, '', 40),
+    transmission: safeText(raw.transmission, '', 60),
+    engine: safeText(raw.engine, '', 60),
+    vehicleClass: safeText(raw.vehicleClass, '', 60),
+    source: 'FuelEconomy.gov',
+    fetchedAt: nullableNumber(raw.fetchedAt, 0, MAX_DATE),
+  };
+};
+
+const complaintSummary = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const integer = (value) => Math.max(0, Math.round(Number(value) || 0));
+  return {
+    count: integer(raw.count),
+    crash: integer(raw.crash),
+    fire: integer(raw.fire),
+    injuries: integer(raw.injuries),
+    deaths: integer(raw.deaths),
+    topComponents: Array.isArray(raw.topComponents)
+      ? raw.topComponents
+        .filter((item) => item && typeof item === 'object')
+        .slice(0, 8)
+        .map((item) => ({ name: safeText(item.name, '', 60), count: integer(item.count) }))
+      : [],
+    recent: Array.isArray(raw.recent)
+      ? raw.recent
+        .filter((item) => item && typeof item === 'object')
+        .slice(0, 6)
+        .map((item) => ({
+          date: safeText(item.date, '', 20),
+          component: safeText(item.component, '', 60),
+          summary: safeText(item.summary, '', 220),
+        }))
+      : [],
+    source: 'NHTSA complaints',
+    fetchedAt: nullableNumber(raw.fetchedAt, 0, MAX_DATE),
+  };
+};
+
+const safetyRating = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const stars = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n) : null;
+  };
+  const rating = {
+    vehicleId: nullableNumber(raw.vehicleId, 0, 1e9),
+    description: safeText(raw.description, '', 90),
+    overall: stars(raw.overall),
+    front: stars(raw.front),
+    side: stars(raw.side),
+    rollover: stars(raw.rollover),
+    rolloverRisk: nullableNumber(raw.rolloverRisk, 0, 1),
+    esc: safeText(raw.esc, '', 20),
+    forwardCollision: safeText(raw.forwardCollision, '', 20),
+    laneDeparture: safeText(raw.laneDeparture, '', 20),
+    source: 'NHTSA NCAP',
+    fetchedAt: nullableNumber(raw.fetchedAt, 0, MAX_DATE),
+  };
+  return rating.overall || rating.front || rating.side || rating.rollover ? rating : null;
+};
+
 const normalizeVehicle = (raw, index) => {
   const v = objectOrEmpty(raw);
   return {
@@ -160,6 +241,12 @@ const normalizeVehicle = (raw, index) => {
       ? v.vinRecalls.filter((item) => item && typeof item === 'object').slice(0, 50)
       : [],
     vinRecallsAt: safeNumber(v.vinRecallsAt, null, 0, MAX_DATE),
+    epa: epaRating(v.epa),
+    epaAt: nullableNumber(v.epaAt, 0, MAX_DATE),
+    complaints: complaintSummary(v.complaints),
+    complaintsAt: nullableNumber(v.complaintsAt, 0, MAX_DATE),
+    safety: safetyRating(v.safety),
+    safetyAt: nullableNumber(v.safetyAt, 0, MAX_DATE),
     plate: safeText(v.plate, '', 12),
     fuel: safeText(v.fuel, 'Gasoline', 30),
     tank: safeNumber(v.tank, 55, 0, 300),
