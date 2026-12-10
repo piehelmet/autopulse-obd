@@ -14,9 +14,9 @@ Open **<https://piehelmet.github.io/autopulse-obd/>** in Chrome or Edge. Install
 
 ### Install the Android APK
 
-Download **[AutoPulse-OBD2-1.6.0.apk](https://github.com/piehelmet/autopulse-obd/releases/download/v1.6.0/AutoPulse-OBD2-1.6.0.apk)** and open it on an Android 7.0+ phone. Allow installs from your browser or file manager when prompted.
+Download **[AutoPulse-OBD2-1.7.0.apk](https://github.com/piehelmet/autopulse-obd/releases/download/v1.7.0/AutoPulse-OBD2-1.7.0.apk)** and open it on an Android 7.0+ phone. Allow installs from your browser or file manager when prompted.
 
-> The Android build currently ships version 1.6.0. The hosted web app and this source tree are 1.7.0; the APK is produced from a separate Capacitor project, so rebuild it from that project to publish a matching Android build.
+> The 1.7.0 APK is signed with the same key as 1.6.0, so it installs as a normal upgrade and keeps your saved vehicles, trips and settings.
 
 The APK is a self-contained native app. Every asset is bundled inside it, so it works with no internet connection at all — even on first launch. It does **not** use the Chrome app, has no URL bar, and does not depend on GitHub Pages being reachable. Bluetooth ELM327 adapters are reached through the Android Bluetooth LE stack directly.
 
