@@ -14,9 +14,9 @@ Open **<https://piehelmet.github.io/autopulse-obd/>** in Chrome or Edge. Install
 
 ### Install the Android APK
 
-Download **[AutoPulse-OBD2-1.8.0.apk](https://github.com/piehelmet/autopulse-obd/releases/download/v1.8.0/AutoPulse-OBD2-1.8.0.apk)** and open it on an Android 7.0+ phone. Allow installs from your browser or file manager when prompted.
+Download **[AutoPulse-OBD2-1.8.1.apk](https://github.com/piehelmet/autopulse-obd/releases/download/v1.8.1/AutoPulse-OBD2-1.8.1.apk)** and open it on an Android 7.0+ phone. Allow installs from your browser or file manager when prompted.
 
-> The 1.8.0 APK is signed with the same key as earlier releases, so it installs as a normal upgrade and keeps your saved vehicles, trips and settings.
+> The 1.8.1 APK is signed with the same key as earlier releases, so it installs as a normal upgrade and keeps your saved vehicles, trips and settings.
 
 The APK is a self-contained native app. Every asset is bundled inside it, so it works with no internet connection at all — even on first launch. It does **not** use the Chrome app, has no URL bar, and does not depend on GitHub Pages being reachable. Bluetooth ELM327 adapters are reached through the Android Bluetooth LE stack directly.
 
@@ -99,7 +99,7 @@ How the Bluetooth picker appears depends on where you run the app:
 | Dark / light / Nova / classic themes, metric / imperial units | Implemented | Persisted locally. Nova is a modern graphite palette with an electric violet accent; Classic swaps the gauges for analogue dials with a warm instrument-panel palette. |
 | Local backup / restore | Implemented | Full JSON export and import. |
 | Clean navigation and quick jump | Implemented | Optional grouped sidebar (Drive / Diagnose / Tools) plus a Ctrl+K palette for screens and actions. |
-| US efficiency, safety and complaints | Implemented | EPA fuel economy, NHTSA NCAP ratings and owner complaints for the decoded vehicle, cached offline. |
+| US efficiency and crash ratings | Implemented | EPA fuel economy and NHTSA NCAP ratings for the decoded vehicle, cached offline. |
 | Offline use | Implemented | Service worker precaches the complete app. |
 | Cloud sync / account | Not implemented | Everything is local by design; export JSON for backup. |
 | CarPlay / Android Auto | Not implemented | The PWA can be installed on a phone, but not projected to the car head unit. |
@@ -119,7 +119,7 @@ How the Bluetooth picker appears depends on where you run the app:
 - **Performance** — staged tests, automatic timing, personal bests and result history.
 - **Service & coding** — 12 guided service routines and manufacturer coding catalogues (clearly marked simulated).
 - **Terminal** — raw ELM327 command console with logging.
-- **Garage** — vehicle profiles, presets, active vehicle selection, VIN decoding, manufacturer specs, NHTSA safety recalls, EPA economy, NCAP ratings, owner complaints and per-vehicle history.
+- **Garage** - vehicle profiles, presets, active vehicle selection, VIN decoding, manufacturer specs, NHTSA safety recalls, EPA economy, NCAP ratings and per-vehicle history.
 - **Settings** — connection setup, polling, units, theme (dark, light, nova, classic analogue), navigation layout, HUD metrics, fuel price, code-library updates, backup/restore and data erase.
 
 ### Themes
@@ -150,15 +150,14 @@ The **Specs & history** view combines those official results with records this d
 
 > NHTSA publishes safety recalls, not accident, owner or paid service-history reports. Specs and recalls are a guide, not a substitute for the manufacturer's build sheet or a dealer recall check by VIN.
 
-### US economy, crash ratings and complaints
+### US economy and crash ratings
 
 The **Specs & history** view also loads official US public data for the decoded vehicle:
 
 - **FuelEconomy.gov (EPA)** — city, highway and combined MPG, annual fuel cost, CO₂ per mile, vehicle class, and EPA range for EVs. The dashboard range estimate uses the EPA combined figure whenever there is no live fuel-rate reading, in place of the generic 7.5 L/100 km assumption.
 - **NHTSA NCAP** — overall, frontal, side and rollover star ratings, rollover risk and standard driver aids, matched to the decoded drive type where possible.
-- **NHTSA owner complaints** — complaint count, the most-reported components, crash/fire/injury/death flags, and the four most recent reports.
 
-The three lookups run in parallel, fail independently, and are cached on the vehicle profile, so they stay visible offline. Only make, model and model year are sent to these services — never the VIN, your location or your driving data. Use **Refresh US data** in the vehicle view to update them.
+Both lookups run in parallel, fail independently, and are cached on the vehicle profile, so they stay visible offline. Only make, model and model year are sent to these services — never the VIN, your location or your driving data. Use **Refresh US data** in the vehicle view to update them.
 
 ### Diagnostic code library
 

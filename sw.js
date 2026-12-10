@@ -1,6 +1,6 @@
 /* AutoPulse OBD2 — offline service worker */
 
-const CACHE = 'autopulse-obd-v1.8.0';
+const CACHE = 'autopulse-obd-v1.8.1';
 const ASSETS = [
   './',
   './index.html',

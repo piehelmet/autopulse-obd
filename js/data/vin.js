@@ -15,7 +15,6 @@
 
 const VPIC_BASE = 'https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended';
 const RECALL_BASE = 'https://api.nhtsa.gov/recalls/recallsByVehicle';
-const COMPLAINTS_BASE = 'https://api.nhtsa.gov/complaints/complaintsByVehicle';
 const SAFETY_BASE = 'https://api.nhtsa.gov/SafetyRatings';
 const EPA_BASE = 'https://www.fueleconomy.gov/ws/rest';
 
@@ -233,7 +232,7 @@ export const mapRecall = (raw) => {
 };
 
 /* ------------------------------------------------------------------ */
-/* US public data: EPA fuel economy, NHTSA complaints and NCAP ratings */
+/* US public data: EPA fuel economy and NHTSA NCAP ratings */
 /* ------------------------------------------------------------------ */
 
 /* EPA's menu returns one entry per engine/trim. Prefer the entry whose label
@@ -304,72 +303,6 @@ export const fetchFuelEconomy = async ({ make, model, year, displacementL = null
   return epa;
 };
 
-const complaintDateKey = (value) => {
-  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(value || '').trim());
-  if (!match) return 0;
-  return Number(match[3]) * 10000 + Number(match[1]) * 100 + Number(match[2]);
-};
-
-/* Condense the NHTSA complaint list into counts plus a few recent reports. */
-export const summarizeComplaints = (payload = {}) => {
-  const results = Array.isArray(payload?.results) ? payload.results.filter((item) => item && typeof item === 'object') : [];
-  const count = Number(payload?.count);
-  const components = new Map();
-  let crash = 0;
-  let fire = 0;
-  let injuries = 0;
-  let deaths = 0;
-
-  results.forEach((item) => {
-    const component = clean(item.components).toUpperCase() || 'UNKNOWN';
-    components.set(component, (components.get(component) || 0) + 1);
-    if (item.crash === true || item.crash === 'true') crash += 1;
-    if (item.fire === true || item.fire === 'true') fire += 1;
-    injuries += Number(item.numberOfInjuries) || 0;
-    deaths += Number(item.numberOfDeaths) || 0;
-  });
-
-  const topComponents = [...components.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([name, total]) => ({ name, count: total }));
-
-  const recent = results
-    .slice()
-    .sort((a, b) => complaintDateKey(b.dateComplaintFiled) - complaintDateKey(a.dateComplaintFiled))
-    .slice(0, 4)
-    .map((item) => ({
-      date: clean(item.dateComplaintFiled),
-      component: clean(item.components),
-      summary: clean(item.summary).slice(0, 220),
-    }));
-
-  return {
-    count: Number.isFinite(count) && count >= 0 ? count : results.length,
-    crash,
-    fire,
-    injuries,
-    deaths,
-    topComponents,
-    recent,
-    source: 'NHTSA complaints',
-    fetchedAt: Date.now(),
-  };
-};
-
-/* Owner complaints filed with NHTSA for a make/model/year. */
-export const fetchComplaints = async ({ make, model, year, fetchImpl = null } = {}) => {
-  const makeText = String(make || '').trim();
-  const modelText = String(model || '').trim();
-  const yearText = String(year || '').trim();
-  if (!makeText || !modelText || !yearText) {
-    throw new Error('Make, model and year are needed for the complaint lookup.');
-  }
-  const params = new URLSearchParams({ make: makeText, model: modelText, modelYear: yearText });
-  const data = await jsonFetch(`${COMPLAINTS_BASE}?${params.toString()}`, fetchImpl);
-  return summarizeComplaints(data);
-};
-
 /* NCAP lists one entry per body/drive combination; match the decoded drive
  * type when possible so the rating describes the same car. */
 export const pickSafetyVehicle = (results = [], { driveType = '' } = {}) => {
@@ -433,8 +366,8 @@ export const fetchSafetyRating = async ({ make, model, year, driveType = '', fet
   return rating;
 };
 
-/* Fetch all three US datasets for a vehicle profile. Each lookup is
- * independent so one missing record does not hide the others. */
+/* Fetch the US datasets for a vehicle profile. Each lookup is independent so
+ * one missing record does not hide the others. */
 export const fetchUsVehicleData = async (vehicle = {}, { fetchImpl = null } = {}) => {
   const specs = vehicle?.vinSpecs && typeof vehicle.vinSpecs === 'object' ? vehicle.vinSpecs : {};
   const make = specs.make || vehicle.make;
@@ -445,7 +378,6 @@ export const fetchUsVehicleData = async (vehicle = {}, { fetchImpl = null } = {}
 
   const outcome = {
     epa: null,
-    complaints: null,
     safety: null,
     errors: {},
   };
@@ -460,7 +392,6 @@ export const fetchUsVehicleData = async (vehicle = {}, { fetchImpl = null } = {}
 
   await Promise.all([
     settle('epa', () => fetchFuelEconomy({ make, model, year, displacementL, fetchImpl })),
-    settle('complaints', () => fetchComplaints({ make, model, year, fetchImpl })),
     settle('safety', () => fetchSafetyRating({ make, model, year, driveType, fetchImpl })),
   ]);
 

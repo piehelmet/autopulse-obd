@@ -1,4 +1,4 @@
-/* AutoPulse OBD2 — US public data card (EPA economy, NCAP, NHTSA complaints) */
+/* AutoPulse OBD2 — US public data card (EPA economy and NHTSA NCAP ratings) */
 
 import { icon } from '../core/icons.js';
 import { escapeHtml, fmtDate } from '../core/utils.js';
@@ -7,17 +7,8 @@ const starLine = (value) => (value ? `${'★'.repeat(value)}${'☆'.repeat(5 - v
 
 export const usDataCard = (vehicle = {}, busy = false) => {
   const epa = vehicle.epa || null;
-  const complaints = vehicle.complaints || null;
   const safety = vehicle.safety || null;
-  const updated = Math.max(vehicle.epaAt || 0, vehicle.complaintsAt || 0, vehicle.safetyAt || 0);
-  const complaintFlags = complaints
-    ? [
-      complaints.crash ? `${complaints.crash} crash` : '',
-      complaints.fire ? `${complaints.fire} fire` : '',
-      complaints.injuries ? `${complaints.injuries} injured` : '',
-      complaints.deaths ? `${complaints.deaths} death${complaints.deaths === 1 ? '' : 's'}` : '',
-    ].filter(Boolean)
-    : [];
+  const updated = Math.max(vehicle.epaAt || 0, vehicle.safetyAt || 0);
 
   const epaRows = epa ? `
     <div class="kv"><span class="k">City / highway</span><span class="v">${epa.city ?? '—'} / ${epa.highway ?? '—'} MPG</span></div>
@@ -38,16 +29,6 @@ export const usDataCard = (vehicle = {}, busy = false) => {
       safety.laneDeparture ? `LDW ${safety.laneDeparture}` : '',
     ].filter(Boolean).join(' · '))}</span></div>` : ''}
     ${safety.description ? `<div class="small muted" style="margin-top:6px">${escapeHtml(safety.description)}</div>` : ''}` : '';
-
-  const complaintBody = complaints ? `
-    ${complaintFlags.length ? `<p class="small" style="margin-top:6px">${escapeHtml(complaintFlags.join(' · '))}</p>` : ''}
-    ${complaints.topComponents?.length ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">${complaints.topComponents.map((item) => `<span class="chip">${escapeHtml(item.name)} ${item.count}</span>`).join('')}</div>` : ''}
-    ${complaints.recent?.length ? `<div class="recall-list" style="margin-top:10px">${complaints.recent.map((item) => `<div class="recall-item">
-      <div class="row between" style="gap:8px"><b class="small">${escapeHtml(item.component || 'Component')}</b><span class="small muted">${escapeHtml(item.date)}</span></div>
-      <p class="small">${escapeHtml(item.summary)}</p>
-    </div>`).join('')}</div>` : '<p class="small muted" style="margin-top:6px">No individual complaints returned.</p>'}
-    <p class="small muted" style="margin-top:8px">Complaints are owner reports, not verified failures.</p>`
-    : '<p class="small muted" style="margin-top:6px">No complaint summary saved.</p>';
 
   return `
     <div class="card flat us-card">
@@ -74,20 +55,12 @@ export const usDataCard = (vehicle = {}, busy = false) => {
           : '<p class="small muted" style="margin-top:6px">No NCAP rating saved for this vehicle.</p>'}
       </div>
 
-      <div class="us-block">
-        <div class="row between" style="gap:8px;flex-wrap:wrap">
-          <b>Owner complaints (NHTSA)</b>
-          ${complaints ? `<span class="badge ${complaints.count ? 'warn' : 'ok'}">${complaints.count} complaint${complaints.count === 1 ? '' : 's'}</span>` : ''}
-        </div>
-        ${complaintBody}
-      </div>
-
       <div class="row between" style="margin-top:12px;gap:8px;flex-wrap:wrap">
         <button class="btn btn-sm" data-us type="button" ${busy ? 'disabled' : ''}>
           ${icon('refresh')}<span>${busy ? 'Fetching…' : 'Refresh US data'}</span>
         </button>
         ${updated ? `<span class="small muted">Updated ${escapeHtml(fmtDate(updated))}</span>` : ''}
       </div>
-      <p class="small muted" style="margin-top:8px">Sources: FuelEconomy.gov (EPA) and api.nhtsa.gov (complaints, NCAP). Cached on this device for offline viewing.</p>
+      <p class="small muted" style="margin-top:8px">Sources: FuelEconomy.gov (EPA) and api.nhtsa.gov (NCAP). Cached on this device for offline viewing.</p>
     </div>`;
 };

@@ -172,36 +172,6 @@ const epaRating = (raw) => {
   };
 };
 
-const complaintSummary = (raw) => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const integer = (value) => Math.max(0, Math.round(Number(value) || 0));
-  return {
-    count: integer(raw.count),
-    crash: integer(raw.crash),
-    fire: integer(raw.fire),
-    injuries: integer(raw.injuries),
-    deaths: integer(raw.deaths),
-    topComponents: Array.isArray(raw.topComponents)
-      ? raw.topComponents
-        .filter((item) => item && typeof item === 'object')
-        .slice(0, 8)
-        .map((item) => ({ name: safeText(item.name, '', 60), count: integer(item.count) }))
-      : [],
-    recent: Array.isArray(raw.recent)
-      ? raw.recent
-        .filter((item) => item && typeof item === 'object')
-        .slice(0, 6)
-        .map((item) => ({
-          date: safeText(item.date, '', 20),
-          component: safeText(item.component, '', 60),
-          summary: safeText(item.summary, '', 220),
-        }))
-      : [],
-    source: 'NHTSA complaints',
-    fetchedAt: nullableNumber(raw.fetchedAt, 0, MAX_DATE),
-  };
-};
-
 const safetyRating = (raw) => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const stars = (value) => {
@@ -227,7 +197,7 @@ const safetyRating = (raw) => {
 
 const normalizeVehicle = (raw, index) => {
   const v = objectOrEmpty(raw);
-  return {
+  const vehicle = {
     ...v,
     id: safeId(v.id, 'veh'),
     name: safeText(v.name, `Vehicle ${index + 1}`, 60),
@@ -243,8 +213,6 @@ const normalizeVehicle = (raw, index) => {
     vinRecallsAt: safeNumber(v.vinRecallsAt, null, 0, MAX_DATE),
     epa: epaRating(v.epa),
     epaAt: nullableNumber(v.epaAt, 0, MAX_DATE),
-    complaints: complaintSummary(v.complaints),
-    complaintsAt: nullableNumber(v.complaintsAt, 0, MAX_DATE),
     safety: safetyRating(v.safety),
     safetyAt: nullableNumber(v.safetyAt, 0, MAX_DATE),
     plate: safeText(v.plate, '', 12),
@@ -255,6 +223,11 @@ const normalizeVehicle = (raw, index) => {
     notes: safeText(v.notes, '', 300),
     createdAt: safeNumber(v.createdAt, Date.now(), 0, MAX_DATE),
   };
+
+  // NHTSA owner complaints were removed in 1.8.1; drop any cached copies.
+  delete vehicle.complaints;
+  delete vehicle.complaintsAt;
+  return vehicle;
 };
 
 const normalizeVehicles = (list) => {
@@ -495,7 +468,11 @@ const load = () => {
     if (!raw) return defaults();
     const saved = JSON.parse(raw);
     const merged = normalizeState(saved);
-    if ((Number(saved?.version) || 1) < VERSION) writeState();
+    // Persist the normalised shape when it differs (older versions, retired
+    // fields such as the 1.8.0 owner-complaint cache, or repaired values).
+    if (JSON.stringify(saved) !== JSON.stringify(merged)) {
+      try { localStorage.setItem(KEY, JSON.stringify(merged)); } catch { /* quota */ }
+    }
     return merged;
   } catch (err) {
     console.warn('AutoPulse: failed to load saved state', err);

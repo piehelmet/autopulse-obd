@@ -9,7 +9,7 @@ globalThis.localStorage = {
 
 const {
   parseEpaOptions, pickEpaOption, mapEpaVehicle,
-  summarizeComplaints, pickSafetyVehicle, mapSafetyRating,
+  pickSafetyVehicle, mapSafetyRating,
 } = await import('../js/data/vin.js');
 const { normalizeState } = await import('../js/core/store.js');
 
@@ -45,30 +45,6 @@ assert.equal(epa.drive, 'Front-Wheel Drive');
 assert.equal(epa.description, 'Auto, 4 cyl, 2.5 L');
 assert.equal(mapEpaVehicle('<vehicle><comb08>0</comb08></vehicle>'), null);
 
-// --- NHTSA complaints ----------------------------------------------------
-const payload = {
-  count: 3,
-  results: [
-    { components: 'AIR BAGS', crash: false, fire: false, numberOfInjuries: 0, numberOfDeaths: 0, dateComplaintFiled: '03/04/2024', summary: 'Old report' },
-    { components: 'AIR BAGS', crash: true, fire: false, numberOfInjuries: 2, numberOfDeaths: 0, dateComplaintFiled: '12/07/2026', summary: 'Newest report' },
-    { components: 'FUEL SYSTEM', crash: false, fire: true, numberOfInjuries: 0, numberOfDeaths: 1, dateComplaintFiled: '11/01/2025', summary: 'Middle report' },
-  ],
-};
-
-const complaints = summarizeComplaints(payload);
-assert.equal(complaints.count, 3);
-assert.equal(complaints.crash, 1);
-assert.equal(complaints.fire, 1);
-assert.equal(complaints.injuries, 2);
-assert.equal(complaints.deaths, 1);
-assert.deepEqual(complaints.topComponents[0], { name: 'AIR BAGS', count: 2 });
-assert.equal(complaints.recent[0].date, '12/07/2026');
-assert.equal(complaints.recent[2].date, '03/04/2024');
-
-const empty = summarizeComplaints({ count: 0, results: [] });
-assert.equal(empty.count, 0);
-assert.deepEqual(empty.topComponents, []);
-
 // --- NCAP selection and mapping -----------------------------------------
 const ncapList = [
   { VehicleDescription: '2020 Toyota CAMRY 4 DR AWD', VehicleId: 14855 },
@@ -103,12 +79,6 @@ const state = normalizeState({
   vehicles: [{
     id: 'v1', make: 'Toyota', model: 'Camry', year: 2020,
     epa: { combined: '34', city: '<b>', annualFuelCost: 1e12, description: '<script>alert(1)</script>', combined2: 1 },
-    complaints: {
-      count: -5,
-      crash: 'nope',
-      topComponents: [{ name: '<img>', count: 2 }, null, { name: 'FUEL', count: -3 }],
-      recent: [{ summary: 'x'.repeat(400) }],
-    },
     safety: { overall: 9, front: '5', description: '<svg>', vehicleId: '14720' },
   }],
 });
@@ -119,14 +89,14 @@ assert.equal(vehicle.epa.city, null);
 assert.equal(vehicle.epa.annualFuelCost, 1e6);
 assert.equal(vehicle.epa.description.startsWith('<script>'), true);
 assert.equal(vehicle.epa.description.length <= 90, true);
-assert.equal(vehicle.complaints.count, 0);
-assert.equal(vehicle.complaints.crash, 0);
-assert.equal(vehicle.complaints.topComponents.length, 2);
-assert.equal(vehicle.complaints.topComponents[1].count, 0);
-assert.equal(vehicle.complaints.recent[0].summary.length <= 220, true);
 assert.equal(vehicle.safety.overall, null);
 assert.equal(vehicle.safety.front, 5);
 assert.equal(vehicle.safety.vehicleId, 14720);
+
+// Owner complaints were retired; a stale cached copy is dropped on load.
+const legacy = normalizeState({ vehicles: [{ id: 'v2', complaints: { count: 281 }, complaintsAt: Date.now() }] }).vehicles[0];
+assert.equal('complaints' in legacy, false);
+assert.equal('complaintsAt' in legacy, false);
 
 // A record with no usable EPA combined figure is dropped entirely.
 assert.equal(normalizeState({ vehicles: [{ epa: { city: 10 } }] }).vehicles[0].epa, null);
